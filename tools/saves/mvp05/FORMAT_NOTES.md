@@ -1,0 +1,634 @@
+# MVP Baseball 2005 dynasty save: GameCube vs Xbox format notes
+
+Notes behind `mvp_gc2xb.py` (GameCube `.gci` -> Xbox `data.dat`, mid-season dynasty saves). Written so a later
+session can pick the work up without redoing the reverse engineering. Offsets are for a fresh Dodgers dynasty
+(`MATCHED` GC save / its Xbox template) unless noted; sections after the rosters move with roster size.
+
+Evidence used: the GameCube decomp (`mvp2005-decomp-main`, struct layouts and stream code), three fresh
+GC/Xbox dynasty saves (Dodgers, Yankees, Red Sox), the KC dynasty at April 2007 (two copies) and at the start of
+2008, and a native Xbox Houston dynasty in its 2006 season (the only Xbox save with game-generated history,
+trades and injuries). In-game tests on the recomp: v3-v15 builds, v15/v16 confirmed working mid-season.
+
+## 1. Containers
+
+| | GameCube `.gci` | Xbox `data.dat` |
+|---|---|---|
+| payload offset / length | 0x2138 / 0x186C00 | 0x108 / 0x222C00 |
+| byte order | big-endian | little-endian |
+| bitfields | MSB-first | LSB-first, same field order |
+| checks | file starts `GV4E`; s32 at file 0x2084 = sum of the signed bytes 0x40..0x2083 (comment/icon area, contains the dynasty name, so it changes on rename); EA CRCs at 0x2088 for header body and payload | header + payload signatures (`containers.build_xbox` / `verify_xbox`) |
+
+The payload is one continuous stream. Seven `0xBEEFF00D` markers (each followed by a u32) split it:
+0 and 1 in the header, 2 = schedules, 3/4 = user section, 5 = player history, 6 = stream end (its value is
+rewritten when the stream length changes; the trailing `55 BB` filler absorbs the difference).
+
+Conversion rule of thumb: a field converts by its declared type. u32 -> swap 4 bytes, u16 -> swap 2, u8 and
+byte arrays -> copy, bitfields -> same field values re-packed LSB-first. Every bug found in testing was a
+field converted with the wrong one of these (4-byte swap over bytes or u16 pairs, raw copy over u32 keys).
+
+**Xbox save folders** (`hdd/E/UDATA/45410056/<12 hex>`): the folder's name is the Xbox library's hash of the
+save's name as SaveMeta.xbx has it, "NAME (Type)" (default.xbe 0x3F36B5: for each UTF-16 character c,
+h = (h * 65536 + c) mod (2^48 - 59); 12 upper-case hex digits). "KCRTEST (Dynasty)" -> 8D58821E7335. The roster
+saves' Xbox header is laid out as the dynasties' (name at 0x68, type at 0x88, "name (type)" at 0xA8, the two
+HMAC-SHA1s over 0x50..0x108 and 0x108..). MVP05-Plus `tools/saves/saves05.py` (`folder_id`, `renamed`, `new_save`).
+
+## 2. Stream layout (GC offset / Xbox offset in the fresh pair)
+
+| Section | GC | Xbox | Contents / conversion | Status |
+|---|---|---|---|---|
+| Settings header | 0x000-0x2D2 | 0x000-0x2CF | 72 ints (swap32); 2 flag bytes (GC has 3 pad bytes between); UTF-16 name buffer, 19 units (swap16); 2 ints; slider byte arrays (copy); 3 ints + marker 0 + value; 7 bytes (copy) | converted, exact on fresh pair |
+| Org keylist | 0x2D2-0x47A | 0x2CF-0x477 | 34 x (key, idx, idx) | identical in every save, kept |
+| Org records | 0x47A | 0x477 | 34 x 0x54 `Unk8052E9C4_Rec`: 14 ints, 16-bit bitfield group (1,5,3,1,2,3,1), 11 halfwords, last word (15,15,2) | converted (`structconv.ORG54`) |
+| Team season records | 0xFA2 | 0xF9F | tag + 30 x 16 B `Unk8052F5CC_Rec` (7,7,7,7,4 / 7,7,7,7,4 / 7,7,7,11 / 11,21) + plain words + 1 byte-bitfield word + plain words | converted (that one word kept) |
+| Team table | 0x1B42 | 0x1B3F | 126 x 60 B, 4 packed words | converted (`teamconv`, bit map learned on the fresh pair) |
+| Roster blocks | 0x38CE- | 0x38CB- | 126 variable-length blocks, see 3.1 | converted |
+| Post-roster tables | after rosters | | 3 per-team tables [tag][504 B]; keylist; 36 managers (48 B GC / 44 B Xbox) | converted, see 3.2 |
+| Tagged tables | 25 tags `F58F3C1B` | | see 3.3 | converted |
+| 1 KB block | tag 2 - 1056 | | zeros except: 80, 1, and one u32 that differs per dynasty and never changes during it (seed or creation stamp) | kept from template |
+| 704 B block | before marker 2 | | identical in every save | kept |
+| Schedules | marker 2 | | see 3.4 | converted |
+| Trades / moves / injuries | after schedules (2870 B GC / 2798 B Xbox) | | see 3.5 | converted except 9 values |
+| User section | marker 3, 4 | | m3 + u32 + 20 zero bytes; m4 + count (1) + **user team key** + UTF-16 profile name (swap16) | converted |
+| Player history | marker 5 | | see 3.6 | converted |
+
+## 3. Details
+
+### 3.1 Roster block (per team, 126 teams: 30 MLB, 2 All-Star, minors, specials)
+- 4 lineup units x 48 B: 10 bytes copy, u16, 9 x u32.
+- 25 u32 player keys, u32 n, u32, then n u32 player keys.
+- 5 "rings": [cap bytes of roster-slot indices][u32 count][u32 index]. The caps vary per team and are found by
+  search; the block always ends in a 45-byte tail, which fixes the chain. All-Star teams 30/31 (fresh saves)
+  and team 125 allow several chains, and all of them give byte-identical output.
+- The rings (Xbox, MVP05-Plus): roster-slot numbers into the block's 25 keys, then the count used. Ring 1 is the
+  five-man rotation (148 of 150 average four innings a game or more), ring 2 a part of it (meaning unknown), ring 3
+  the long relievers (8.7 outs an outing, few of them), rings 4 and 5 one reliever each (not the closer: no club's
+  saves leader is in any ring). League News reads rings 1 and 3 (`news05._staff`).
+- 45-byte tail: u8, 3 x u32, then 4 x (player key u32, return date u16 day number in a u32). This is the
+  injured list. Copying it raw broke 21 players (they turned into free agents, with "D. Default" in their slots).
+
+### 3.2 Per-team tables after the rosters (126 x 4 B each)
+- Table 0: current record, bytes [W][L][0][0], same byte order on both platforms -> copy. (A 4-byte swap
+  showed 10-0 as 0-10.) This is also the table the standings patcher edits in memory.
+- Table 1: byte pairs -> copy.
+- Table 2: last season's record as u16 W, u16 L -> swap16 each.
+
+### 3.3 Tagged tables (tag `F58F3C1B` / Xbox `1B3C8FF5`, 25 of them)
+- Tables 2-5: plain ints. Region 6-8: 404 B preamble + player keylist [n=3250][n][3250 x (key, row, row)];
+  keys are sorted as signed ints.
+- Table 8: 3250 player rows of 60 B (`Unk8008CE64_PackE`, `player_conv`). The row frame starts 23 bytes (GC) /
+  24 bytes (Xbox) into the table and the last row wraps to the table start. That frame is the converters' (bytes
+  are only moved); a player's own record is 60 * row on (Xbox), its words 0-5 first: the frame's words 0-5 are the
+  next player's (MVP05-Plus, from re-signings seen in the game). Word 3's f18 is the salary in $100,000 steps from
+  $100,000 (37 = $3.80M), word 4's f19 the contract's years left; f1E/f1F (injury) match the injured lists.
+- Tables 9-15: per-player packs (PackF 16 B, 4 B words, `Unk80070004_Rec` 12 B), bit-permuted from the decomp
+  structs (`bitconv`, `tablesconv.PM`).
+- Tables 9 and 10 (Xbox, MVP05-Plus): each player's hitting ratings against left-handed (9) and right-handed (10)
+  pitchers, 3250 records of 16 B after the tag, by the key list's first row number. Bits 0-6 are contact and 7-13
+  power, as the database's lhattrib/rhattrib columns 2 and 3 (0.84 alike; Uribe 72/96 and 90/74 on the game's
+  screen). The same all season (April and September saves); they change between seasons. The player record's f0C-f15
+  follow the database's columns 19-28: f0D speed on its 0-100 scale, the rest on a 0-15 one (the fielding and
+  running ratings: see "Fielding / Running ratings" below).
+- Pitching ratings (Xbox, MVP05-Plus): after the 1800-entry stats key list in region 16-17 (header (1800, used),
+  then (key, row, row) a player), 1800 records of 20 B by that row: bits 32-38 stamina, 45 and 52 the fastball's
+  control and velocity, then pitches 2-5 each 25 bits on from 64 (movement, control +7, velocity +14), each pitch's
+  type in the four bits at 59, 85, 110, 135 (0 none, 1 changeup, 2 curveball, 6 slider, 8 two-seam, 10 circle
+  change). Checked on the game's Edit Player screen (Carpenter, Greinke) and against pitcher.dat (0.72-0.88 alike
+  two seasons in). `news05._pitch_ratings`. League News's scouting reports compare them with a backup from before the
+  season.
+  The table is a 4-byte head, then the 1800 records (the decomp's `Unk80089894_PackD`, five words), so "by that row"
+  above is 4 bytes early: those bit numbers count from the record before's last word, and the pitcher's own last word
+  comes after his 20 bytes. Its bits 7-13 are his current stamina (the hooks' field 27): equal to the stamina rating
+  for all 1,464 pitchers on Opening Day, below it for those who've pitched, never above. A save with one above (Greinke
+  100 over a lowered 70, 142% on the Edit Player screen) crashed the game when the day was simmed.
+- Region 16-18 (fixed 0x34288 B): Rec70004 table, 5 x 4 B word tables, 16 B `Unk80071170_Rec` table, an
+  1800-entry stats keylist, PackD table (20 B).
+- Tables 18-24: 1800 x 12 B season-stat packs (PackC/PackB/Pack). Player stats show correctly in game.
+
+### 3.4 Schedules (marker 2) and the current date
+- Four tables, MLB + three minor leagues, with fixed capacities 2442, 2172, 2140, 2112. Each is a u32 count
+  followed by **all** capacity entries (the game streams the whole array, so the section size never changes;
+  shortening it crashed the game).
+- Entry 28 B: u16 day number (days since 1948-01-01, +1); 16-bit bitfield (10, 1, 5: the 5-bit field is
+  non-zero once the game is played); 2 x side, the **home team first** (+4), the visitors second (+16):
+  team key u32, runs u8, hits u8, then 4 + 6 four-bit inning
+  scores and a u8. The inning nibbles swap within each byte (MSB-first vs LSB-first).
+  On the Xbox (MVP05-Plus, League News): side byte +10 low nibble = errors, high nibble = inning 1; +11..+14 =
+  innings 2-8 and then the **last inning played**, low nibble first; +15 = 0. The innings of an extra-inning game
+  between the 9th and the last aren't kept by inning: they're the runs less all nine (checked: every one of 22
+  extra-inning games is tied going into its last inning; the nine slots sum to the runs in 994 of 1024 sides, the
+  30 others all extra-inning). Home first: a home team ahead after the top of the 9th has an empty 9th
+  slot in 270 of 270 games (read the other way round, 204 of 283), and in the playoffs the higher seed hosts
+  games 1, 2 and 5 (as playoffs05's notes, from tywiggins, have it).
+  No pitchers of record are kept per game: only the season totals (tables 18-24).
+- **The game has no stored "current date".** It uses the first unplayed game across the four tables. Converting
+  only the MLB table left the minors at 2005, so the game showed April 7, 2005 and crashed on game start.
+
+- In the postseason the schedule holds only the playoff games (41 at most: four Division Series of 5, two LCS of 7,
+  the World Series once the LCS are done), the earlier rounds' results kept. A game a series didn't need has both
+  teams 0 and is marked played (KCR, after the Division Series). The standings (3.2 table 0) are then the playoffs'
+  records.
+
+### 3.5 After the schedules (2870 B GC / 2798 B Xbox)
+- 0: u32 trade count, u32 roster-move count, u32 0.
+- 12: 30 x 42 B trades: 2 x (3 player keys, u8 count + 3 pad bytes, team key) + u16 date.
+- 1272: 60 x 10 B roster moves: player key, team key, u16 date.
+- 1872: u32 count + 32 x 20 B injuries: player key, u32, u32, packed word (1,1,6,6,6,6,6), u16 date, u16 date.
+- 2516: object records whose sizes differ per platform (GC entries hold GC pointers 0x8068xxxx), kept from
+  the template, ending in 9 x u16 (GC +2840, Xbox +2777). Those 9 are zero in fresh dynasties and filled after a
+  season (KC: 38,66,26,99,22,8,93,11,24; Houston 2006: 40,156,60,220,48,16,205,17,44). Meaning unknown; kept as
+  the template's zeros at the user's request.
+
+### 3.6 Player history (marker 5)
+- Groups: player key u32, u8 n, n x 20 B rows. GC keeps the last 6 rows per player, Xbox up to 16.
+- Row (`Unk80082248_Rec`): link u32 (zeroed by the loader), u16 year, u8 team, byte bitfield (2,2,3,1), then
+  3 packed words. The packing is not in the decomp; it was read off game-generated rows by bit frequency on both
+  platforms, and matches all 5757 shared rows in the fresh pair exactly:
+  - batter: (10,8,7,7) (9,8,8,7) (9,8,8,7)
+  - pitcher: (8,8,9,7) (9,2,6,6,9) (7,25). The last 25 bits look like filler on both platforms.
+  - What they hold (MVP05-Plus League News, checked against the game's League Leaders screen on the KCR dynasty;
+    the row of the current year is the season so far; flags & 3: 1 batter, 2 pitcher):
+    batter (AB, G, SB, CS) (H, RBI, R, HR) (TB, SO, BB with HBP, SF); pitcher (ER, BB, SO, G) (IP, thirds, W, L, -)
+    (SV, -). The batters' word 2 is zero in the real seasons before 2005. This season's big-league totals of H, R,
+    HR, TB, SO, BB+HBP and SF equal the pitching tables' exactly (KCR, 421 games).
+  - Tables 18-24 hold pitching too (21: this season, G / IP / thirds / W / L / - / R / ER / SV ...; 22-23 its
+    splits, BB / - / SO / ... / 1B / 2B / 3B / HR / ... / BF; 18-20 last season; 24 career): this season's runs
+    and hits allowed equal the schedule's exactly.
+- The converter puts the GC rows after the template's rows that come before them, found by overlap: the longest run
+  at the end of the template's list that the GC rows begin with (`postconv.hist_merge`). A list isn't always in year
+  order, and a traded player has two rows for one year, which the earlier by-year rule could drop. Only when the two
+  lists share no row does it fall back to that rule (template rows older than the oldest GC year; pre-2005 real
+  history is the same in every dynasty). Template-only groups are appended. This can change a converted save's
+  history bytes, so tests/test_vectors.json's t1 hash may need regenerating from a save checked in the game.
+
+### 3.7 Team / budget / user identification
+- User team: the key in the marker-4 section (only place that differs between fresh saves of different teams).
+- Budget: org record halfword s21, in $100K units (KC 877 = $87.7M). CPU teams change by fixed or small steps,
+  the user team by performance. Using the template's 2005 budget against a 2007 payroll showed -$20M.
+- Org bitfield f15 (5 bits) is set only on the user org (KC: 2 in April 2007, 3 at the start of 2008; Houston 1
+  in 2006); probably contract year. Halfwords s27/s28 are set only on the user org (KC 52/276, Houston 1/160;
+  0 at the start of 2008), meaning unknown. All of these are converted as plain fields.
+
+### 3.8 Owner mode (MVP05-Plus, from spy_jam's matched Yankees saves from all four consoles, 2026-11-17)
+An owner mode body is a dynasty body 0x13800 bytes longer (Xbox payload and PC body 0x236400, PS2 and GameCube
+0x19A400). Its stream has 9 markers: 0 to 3 as a dynasty's, then 4 the owner's finances (0x132C9 bytes on the Xbox),
+5 the owner (0x140: his name in UTF-16, six records of u16s, the team key), then the dynasty's user section,
+history and stream end. The managers' list has one slot fewer in use than its slots (the owner has no manager); the
+tables are by slots (`_slots` in gc2xb_v0 / xb2gc, and the dynasty readers in MVP05-Plus). The two owner sections
+are the same on every console but for: 4 bytes of padding on the PC and PS2 at 0x12B90, 15 bytes on the PS2 and
+GameCube before a u32 at Xbox 0x1321F, 3 before the float at Xbox 0x132C4, a final flag kept in 1 byte (Xbox, PC) or
+4 (PS2, GameCube), 82 more true/false fields kept the same ways (the last field of the 16-byte records from Xbox
+0x12CD0), and in section 5, 2 bytes of GameCube padding at 0x2E and 6 (PS2) or 4 (GameCube) before the team key.
+GameCube byte order: 4-byte values throughout section 4 (a byte or a u16 followed by padding stays one), u16s in
+section 5. The owner's bank balance is the float at section 4 + 0x12B80 (the game's owner object +0x12B7C: the
+section is that object from its +0 on, 4 bytes in); $2,000,000 in a new owner mode. MVP05-Plus `tools/saves/owner05.py`
+converts it: the dynasty part as a dynasty, the two owner sections by those maps. Checked by round trips (PC exact;
+PS2 and GameCube exact up to the history, whose link words are written as zero). The long table at the start of
+section 4 is empty in a new owner mode, so its GameCube byte order is assumed (4-byte values). The Xbox game's
+serializer for the owner object (0x451440, thiscall: stream, writer) writes section 4's first 0x12B90 bytes as
+blobs in this order: +4 0x340, +0x344 0x100, +0x444 0x340, +0x784 0x100, +0x884 0xFC00, +0x109C4 0x2100, +0x10484
+0x540 (these two swapped), +0x12AC4 0xB0, then seven u32 from +0x12B74 (+0x12B7C the bank balance), then the rest
+from +0x12B90 elsewhere. The long table at +0x884 is 12-byte records read as (float, u32, int32) at 0x4515D0, and
++0x10484 and +0x12AC4 are 16-byte records starting with an int32 (0x451570): 4-byte values, as assumed. A new
+owner mode sets +0x12B7C and +0x12B80 to the float 2,000,000.0 (0x46A6AA, from 0x5B1D84): the bank balance and,
+beside it, most likely the starting one; income is added to +0x12B7C as a float (0x450755).
+
+Owner mode's tuning (MVP05-Plus, 2026-12-17): datafile.big's datafile.txt record 0x399E921E "fintweak" (its
+field names in record 0x6DB1A80F), loaded by 0x1EC9F0 into a static object at 0x65C828 (fields from +4, in this
+order). Fan happiness bands 0-20, 21-30, 31-44, 45-55, 56-65, 66-75, 76-85, 86-94, 95-100: 0.20, 0.50, 0.90, 1.00,
+1.10, 1.15, 1.20, 1.23, 1.26 (attendance multipliers, by the names); "game impact" 1-2, 3-4, 5, 6-8, 9-10, 11: 0.85,
+0.92, 1.00, 1.30, 1.50, 1.85; draw power 9, 20, 28, 35, 45: 0.90, 0.95, 1.00, 1.20, 1.30; concession items (the share
+of fans buying each): hot dogs 0.28, pizza 0.13, pop 0.50, pretzels 0.10, popcorn 0.25, peanuts 0.30, ice cream
+0.10, chicken strips 0.20, hamburgers 0.35, Cracker Jacks 0.20, nachos 0.25, fries 0.14, signature item 0.35; store
+items: lettered jersey 0.002, plain jersey 0.005, retro jersey 0.002, jacket 0.002, sweatshirt 0.01, T-shirt 0.04,
+cap 0.04, bobblehead 0.02, bat 0.015, pennant 0.02, card 0.03, ball 0.02, retro cap 0.015, batting helmet 0.01;
+happiness modifiers: performance 0.40, stadium 0.20, home team draw power 0.40; stadium score: concessions 0.20,
+attractions 0.15, store venues 0.15, upgrades 0.50; sponsorship tiers 1-6: 0.70, 0.70, 0.40, 0.40, 0.30, 0.30;
+increase 0.50, decrease 0.90. No code reads 0x65C828's fields by address (only its constructor and destructor use
+it), so where they're used isn't found yet. The owner object's +0x12B84 is the season's length in days (0x4508A0:
+the last game day less the first, plus 1), and 0x450930 spreads +4's 13 x 16 table of yearly amounts over those
+days, into +0x444 and out of the bank balance each day (daily expenses).
+
+Owner mode's money (MVP05-Plus, 2026-12-17; the owner object's offsets, section 4 = the object from +0, 4 bytes in):
+- +4: 13 x 16 floats, the year's expected expenses by row (the Daily Finances screen's order, text 22707-22712:
+  player salaries, staff salaries, ballpark attractions, promotional days, concession stands, store venues; rows 0
+  and 1 checked by size: $223M and $8.3M for the Yankees). +0x444 the same, paid so far: 0x450930 pays each a 1/days
+  share (+0x12B84, the season's length in days) every day, out of the bank (+0x12B7C).
+- +0x344: 4 x 16 floats, the year's expected revenue by category (0 tickets, 1 concessions, 2 merchandise, 3 media
+  and sponsorship: TV, radio, ad sales, $111.5M, $46.5M and $27.9M for the Yankees). +0x784 the same, taken in day
+  by day.
+- +0x884: each regular season home game's log, 84 games x 4 categories x 16 items of 12 bytes (price float, u32,
+  count int), the game by +0x12B74 (the last one played, -1 before any); +0x109C4 spring training's (11 games, by
+  +0x12B78). 0x450660 adds a sale: count x price into the bank and the log (its flag set: into +0x344 instead).
+  Tickets are items 0-4 (the five seat sections), concessions 0-12 (the fintweak order: hot dogs ... signature item),
+  merchandise 0-13 (lettered jersey ... batting helmet). The season so far (0x450D70) is the logs' price x count plus
+  +0x784. `owner05.books`; the Save Editor's Owner tab.
+- Attendance (0x494410), each of the five sections: its fill from the table at 0x5B04A8 (5 x 21 rows of (a, b): by
+  how many price steps the ticket is over the section's base, a random 0-1 x a + b: 95-99% at the base price down to
+  about 15-20% sixteen steps up; one row, section 1's 12th step, has 0.5, likely EA's typo for 0.05) x capacity, then
+  x the game impact band (0x453520, an int of the game: 1-2 0.85 ... 11 1.85), x the fan happiness band (0x453450, fan
+  happiness x 100: 0-20 0.20 ... 95-100 1.26), x (0x493F20 + 1), x the visitors' draw power band (0x453580: 9 0.90
+  ... 45 1.30), x a game-type factor (0x453620: 1.0, another for some playoff days), each rounded, capped at the
+  section's capacity.
+- Concessions (0x46B2A0), each item: attendance x its share (the fintweak shares, copied to 0x6573D8 by 0x1ED0F0)
+  at the default price; over it, less by a random amount per 50 cents over (rows at 0x5B0308: 5-20% for the first 50
+  cents, 20-25% for a dollar ...); under it, more (rows at 0x5B0290: +5-20% for 50 cents under ...); capped at the
+  stand's stock. Prices off the 50-cent steps land outside those rows (under 50 cents over gives a negative count,
+  under 50 cents under reads a wild row and sells out the stock): the game's own steps are presumably 50 cents.
+- Fan happiness (0x485610, 0-1, kept in memory at 0x657478, not the save): 0.40 x performance (0x485440: the
+  club's winning percentage in its expectation's row, the table the players' happiness uses (0x5AF138), x 0.05,
+  blended from the expectation to the record as the season goes) + 0.20 x the stadium score (0x481000: concession
+  stands 0.20, attractions 0.15, store venues 0.15, upgrades 0.50, capped at 1) + 0.40 x the home draw power against
+  the league's (0x657438: (draw - it) / it + 0.5, 0-1), plus 0.2 x 0x45FD00's adjustment, capped at 1.
+
+### 3.9 Memory card images (MVP05-Plus)
+- **PCSX2 (.ps2, `tools/saves/ps2card.py`):** 512-byte pages, each followed by 16 error-correcting bytes in a full
+  8 MB image (8,650,752 bytes): 3 per 128 bytes of the page (a column parity, starting 0x77, and two line parities,
+  starting 0x7F; the Hamming code of mymc's ps2mc_ecc) and 4 zeros. Erased pages are all 0xFF, their code too.
+  Checked on spy_jam's card: every written page's code matches. An export replaces the chosen save's file in a copy
+  of the card, in its own clusters (the same length), and writes those pages' codes again.
+- **Dolphin GameCube (.raw, `tools/saves/gccard.py`):** 8 KB blocks; the header's megabits at 0x22 (times 0x20000 is
+  the image's length); blocks 1 and 2 the directory and its backup, 3 and 4 the block table and its backup (the
+  higher update counter, at 0x1FFA and at 4, is the one in use); 127 directory entries of 64 bytes (first block at
+  0x36, block count at 0x38); the table's map from 0xA gives the next block for each block from 5 (0xFFFF last). A
+  .gci is the entry followed by the file's blocks. File blocks carry no card checksum, so an export writes the new
+  .gci's blocks over the old save's in a copy of the card and leaves the directory and table alone. Checked on
+  made-up cards only.
+
+### 3.10 What League News reads (MVP05-Plus `tools/saves/news05.py`)
+- **Player records** (tagged table 8: 3250 x 60 B from 24 bytes in, the last wrapping; found by the key list's row):
+  Bits 341-344 are his position (0/10 SP/RP, 1 C ... 8 RF, 9 DH) and 345-348 his secondary position, the player
+  info's second slot (the database's column 6): 1-9 a position, 11 any outfield spot, 12 any infield spot, 13
+  utility; the same code as his position for none, and for a pitcher the other role (all of them have it).
+  The Edit Player screen's Second Position list (default.xbe 0x4BF930) is None (his position's own code), C ... RF
+  but his own, then 11 OF (text 9674), 12 IF (9672), 13 UTIL (9675); a pitcher's is None only. It offers no DH
+  (54 database players have it) and never adds 1B/3B, 2B/SS or LF/RF (texts 9670-9673: unused). A pitcher's
+  position is 0 SP or 10 RP only (the database's 692 and 737): closer and the rest are bullpen jobs, not positions.
+  Field f16 is the database's star power (column 42; the dynasty doesn't change it) and f17 the top-prospect flag
+  (column 43); fields f0C-f15 follow columns 19-28 and do change over a dynasty.
+  first name at 8 (12 B), last name at 20 (16 B), latin-1. Field 0x1E is the injury's kind, 0x1F its days left
+  (`packe_decomp_layout`; the fields the in-game injury hook reads).
+- **Injury names:** default.xbe 0x1E03A0 maps kind 0..49 to a text id: 0 none, 1..22 = 19700..19721, 23 = 23753
+  ("a bruised ankle"), 24..48 = 19722..19746, 49 = 17990 ("suspension").
+- **feeng.loc** (assets/data): LOCH (20 B), LOCI (u32 count at 8, then (id u16, index u16) pairs from 16), LOCL (u32
+  count at 12, then u32 offsets from the section's start; UTF-16 strings ending in 00 00).
+- **logos.big** (assets/data/frontend): l000..l125.xsh, a team each in the team table's order (l007 Kansas City),
+  SHPX with 7 pictures (l, j wordmarks; i 64x64 and a 128x128 logos; g cap; e, d stripes), kind 0x61 = DXT3.
+- **Roster blocks:** 30 big-league clubs first, in the franchises' order; their 25 player keys after the 4 lineup
+  units.
+- **Standings table 0:** [W][L] before the All-Star break, [W][L] after (0-0 until then); the record is the sum.
+- **The news list** (32 x 20 B after the moves): the game's own League News events, kind in bits 2..7 of the word
+  (2..13 seen: 13 weekly, a batter and a pitcher: player of the week). Not read yet.
+
+### 3.11 The four save slots of each kind (Xbox default.xbe, MVP05-Plus)
+The game shows at most four saves of a kind (four dynasties, four owner modes ...). The four is built into the save
+screen, not only checked:
+- The save screen is one object, made once (constructor 0x28E080, called at 0x1EAA39). It holds four pointers to
+  slot objects at +0x0C..+0x18 and the chosen slot's index at +0x1C. About 20 reads index them as
+  `[obj + 0x0C + i*4]` (0x28D4F8, 0x28E474, 0x28F307 ...).
+- The slots are filled by a job that is given the array and the count: `push 4; lea 0xC(esi)` at 0x28EF6B and
+  0x28F036 (into 0x28D090 and 0x28BF30, which stores them at job+0x2C / +0x30).
+- Before a save, 0x28EC40 walks the four slots (`mov [ebp-0x10], 4` at 0x28EC60). A slot object has an in-use
+  byte at +4 and its name (UTF-16) at +0xC0. When all four are in use and the screen is saving (+0x58 == 1), it sets
+  the "no slots" byte at +0x4E (`cmp dword [ebp-8], 4` at 0x28ED42).
+- 0x28E7F0 turns that byte into error 8 (9 for type 0x200000); 0x28C0A0's jump table (0x28C218) sends 8 to
+  0x28C0E3, which shows text 0x691 or 0x685: "No available %5 save slots remaining ..." (feeng.loc id 1681).
+Raising the cap means a bigger slot array somewhere else (the object's fields run on from +0x1C, so it can't grow
+in place), every indexed read and both counts changed to match, and a save screen list that scrolls past four; only
+changing the compare at 0x28ED42 would let the game try to save with no free slot.
+
+### 3.12 Box scores (MVP05-Plus)
+The save keeps each game's line score (runs by inning, hits, errors: 3.4) and each player's season totals (3.6), not
+who did what in a game. League News reads box scores from `<game>/league news/box scores/<save folder>.json`
+(`news05.read_boxes`): `{"games": [{"day", "home", "away", "bat": {team: [[player, AB, R, H, RBI, HR, BB, SO]]},
+"pit": {team: [[player, outs, H, R, ER, BB, SO, "W"|"L"|"S"|""]]}}]}`, the starter first.
+- **From the saves** (`news05.boxes_from_saves`, `gather_boxes`): two saves of a dynasty a game day apart give
+  every player's line for that day's games, simulated ones too: his season line in the newer less the older's.
+  Checked on two real days (26 games): every game's players add up to its line score, and the user's game matches
+  the game's own box score screen exactly. The saves don't keep the batting order (League News lists the hitters by
+  plate appearances), a pitcher's hits and runs allowed (None; earned runs are kept) or a pitcher's order (by outs).
+  The older save is the game's backup from before the newest game (it backs up the saves when it starts) or League
+  News' own snapshot of the last save it read (`box scores/<folder>-last.json`: this season's lines and game days);
+  each new box is added to the file, so they pile up a game day at a time. Days simulated together get none.
+- **From memory** (a capture on the box score screen, Xbox build; `boxscan05.py --box <capture>`, `xbox_box`): two
+  team blocks 0xE4C apart in the 64 MB RAM, the HOME club first (the PC version has the away club first), found by
+  their "IG Stat DB" objects (`xbox_blocks`); there only while the box score screen is up. In a block: the line score
+  a byte an inning (+0); the pitchers in the order they pitched (+0x84, 8 bytes: key, then 4); the batting order
+  (+0x104, 9 x 12 bytes: key, 4 bytes, the position: 1 C, 2 1B, 3 2B, 4 3B, 5 SS, 6 LF, 7 CF, 8 RF, 9 DH); the
+  roster (+0x234, 25 x 0x34: the key, then 02 for a player who played and his innings at each position); then the
+  "IG Stat DB" objects from +0x74C (and "IG Career DB"), each with a pointer 32 bytes past its name (an Xbox
+  address: 0x80000000 + the RAM offset) to one stat for the 25 roster players in roster order, 12 or 4 bytes each
+  (the heap block's size 12 bytes before it: 25 records). The first seven are the game, bit fields (bit, width):
+  - 0, a pitcher's game: G (0, 8), whole innings (8, 8), thirds (17, 2), W (19, 6), L (25, 6), R (32, 8), ER (40, 8),
+    GS (64, 6), CG (70, 6).
+  - 1 (4 bytes), everyone who played: G (0, 8), SB (8, 8), CS (16, 7), R (23, 8).
+  - 3 and 4, a pitcher's line against each side (added): BB (0, 7), SO (14, 7), 1B (32, 8), 2B (40, 8), 3B (48, 4),
+    HR (52, 7), batters faced (69, 11).
+  - 5 and 6, a hitter's line against each hand of pitcher (added): HR (0, 7), RBI (7, 8), 1B (15, 8), 2B (23, 8),
+    3B (31, 8), SO (39, 8), BB (47, 8), unseen (55, 8), (63, 8), (71, 8) (hit by pitch, sacrifices?), plate
+    appearances (85, 11); AB = PA - BB - the unseen ones.
+  - The later objects are season lines and splits (games at bits 0-7 of a 4-byte one), not needed for a box.
+  Checked on one game (Royals at Rangers, July 31, 2007): every hitter's and pitcher's line matches the save.
+  Saves and the unseen fields need a game that has them. Read live by `boxwatch05.py`: the Launcher starts its
+  `watch()` beside the game (Launcher option `box_scores`, on by default). Every 4 seconds it reads the block where
+  the last box was (a few KB), else scans the 64 MB region; when a box leaves memory, or the game closes with one
+  up, the last one seen with 9+ innings is kept, newest first, in `league news/box scores/live.json` (200 kept).
+  `news05.live_boxes` matches each to a game of the save by roster keys (which club is which), the line score and
+  the runs, so a quit or exhibition game never shows; `gather_boxes` merges saves-difference boxes, the kept
+  snapshot `<sid>-last.json` and live boxes (live wins: it has the batting order) into `<sid>.json`. Stat 2 (4 bytes) is fielding: putouts (bits 0-10, about the outs: not
+  checked closely), errors (bits 11-16: each fielder's add up to the line score's E, 3 games), assists (17 on, not
+  checked); the reader keeps the errors (`err`: [[player, errors]] a side). There are three sets of the seven stats (then two
+  "IG Career DB"): the game, the season so far (every field checked against the save's season totals: that fixed the
+  triples, at bit 32, and the sacrifice flies, bit 64; the season set is refreshed only for a game you play) and
+  another season. The pitching record has the saves at bit 48 (the reader marks an "S"); the pitcher splits a second
+  walk at bit 23. The pitchers' entries (+0x84) hold, after the key, the inning he came in, the inning he left (0:
+  finished) and his club's lead as he left, a byte each (`pen`: exact blown leads, mid-inning changes too). No pitch
+  counts anywhere in the block. The watcher keeps a box when another game takes its place (a simulated day) as well
+  as when it leaves memory. While you play, the watcher also sets each look at the box against the one before
+  (`boxwatch05.Moments`): when a club's runs go up, the inning, the score before and after, and the one hitter whose
+  RBI went up (his play from his line: HR, 3B, 2B, 1B, walk, sacrifice fly, out); a run with no RBI waits one look for
+  it, then stands with no hitter. Each look is compared only with the one before, so a play is never counted twice; a
+  watcher started mid-game has the plays from then on. Kept with the box as `moments`; League News reads the walk-off
+  hit, the hit that put the winners ahead for good (sixth inning on) and grand slams from them. Simulated games go by
+  too fast for it. League News also keeps `<folder>-ledger.json` beside the box scores: each month's newest
+  season lines ("months", for Players of the Month), the players of the week and month named ("honors", for the
+  player pages), the season's preseason picks ("predictions", graded after the season) and who the form story listed
+  ("form", for its callbacks). It's also the dynasty's archive of what the game lets go of (`archive_season`):
+  "seasons" ({year: standings {club: [W, L, division]} (the last regular-season ones; in the postseason from the
+  regular season's backup), postseason [series: name, round, league, top, other, wins, winner, mvp], champion,
+  runner_up, champion_roster, awards {league: {prize: [player, club, why]}}, feats (the big games' heads), injuries
+  (big-league, 15 days or more), h2h {"a-b" (the clubs, a < b): [a's wins, b's wins]}, the regular season's meetings
+  for the head-to-head history in previews, norms {league: {obp, slg, era}} (the league's lines that season, for OPS+
+  and ERA+ once the history has lost players)}), "lines" ({player: {year: {"b<club>" / "p<club>": the season's line
+  with that club, in news05.LINE_BAT / LINE_PIT's order}}}: every player in an archived trade or a recorded deal, so
+  the look-back stories outlast the player history's 16 seasons), "trades" (every one seen) "names" (each archived player's name, for when the
+  database no longer has him) "fa_picks" ({year: {player: the club the free agent board picked}}, graded once
+  he signs) and "contracts" ({player: [deal]}, `record_contracts`: each deal's first season, club, pay, years and kind
+  ("signed", "re-signed", "extended", "renewed"; null for one already running when League News first saw it), and
+  "now" when a trade moved it; a new deal also keeps "old" [the pay, seasons left and club of the deal it replaced],
+  "svc" and "live" (seen during the season), for its story). "edits" ({player: {day, contract [pay, years], ratings
+  day}}): the Save Editor's changes. A contract set there is recorded once seen as a deal already running ("edited",
+  no story), and the scouting reports leave out a player whose ratings it changed after the backup they compare with.
+  "positions" ({player: the position code the save lists him at}), "seconds" ({player: his secondary position's
+  code, null for none}) and "position_moves" ([{player, old, new, day, season, team, live}]; a new secondary position
+  with the position unchanged adds kind "second", was_second, second): a change in the listed position (a move made in the game; left to center field doesn't
+  count) is a move, told as a story; the first sighting is only recorded. A deal is new when the pay changes or it runs longer than the old one would; the save
+  itself keeps only the current pay and the years left. "contracts_seen" is the newest [season, day] read, so an
+  older save never rewrites it. League News' History page and the team pages' Through the years read it, and its
+  callbacks (division-title runs, repeat award winners, postseason rematches). The second game of a doubleheader is keyed (day, home, away, 2) and stored with
+  `dh: 2`. A box is used only
+  when its runs add up to its game's score in the save being read (a game replayed from an older save, or boxes
+  from a save since loaded over, never show; the file keeps them, and a fresh box that fits replaces a stale one).
+- The PC version's layout, from tywiggins's BoxScoreExtractor v2.1 (2007; its .NET code read, not run): the box
+  score hangs off EA's heap block named "attrib.dat", the game's state 0x231420 into it: line scores away
+  +0x15A44, home +0x16890 (the Xbox build's team blocks have the same 0xE4C gap), 25 box lines a side (12 bytes,
+  bit fields 8, 9, 2, 6, 6, 8, 8, 7, 7, then 6, 6, 6, 6 from byte 8), the at-bat history in 28-byte records,
+  result codes 0 not completed, 1 reached on an error, 2 fouled out, 3 flied out, 4 grounded out, 5 fielder's choice,
+  6 double play, 8-11 single to home run, 12 walk, 13 intentional walk, 14 hit by pitch, 15 strikeout, 16 sacrifice.
+  The Xbox build's offsets from "attrib.dat" don't match: it's found by the stat objects instead.
+- `memdump05.py` (`Capture-Memory.cmd`) copies MVP05.exe's emulated RAM and the newest save into one zip, read
+  only. Captures: "before" (season screen, just saved), "boxscore" (your game's box score screen), "after" (season
+  screen after that day, saved), "simday" (one more day simulated, saved).
+
+## 4. Converter files (`lib/`)
+`gc2xb_v0.py` (driver: replacement list applied back to front), `tablesconv.py` (tagged tables, header,
+org/team-season records), `postconv.py` (schedules, user section, after-schedules section, history merge),
+`histrow.py` (history row layout), `rosterblock.py`, `teamconv.py` + `team_bitmap.json`, `mgrconv.py` /
+`manager_conv.py`, `player_conv.py` / `packe_decomp_layout.py`, `bitconv.py` / `fitstruct.py` +
+`packstructs.json` / `allbitstructs.json`, `structconv.py`, `sched_conv.py`, `containers.py` /
+`gc_checksums.py`. `hist_conv.py` is used only to parse history groups. Its learned bit map (`hist_maps.json`)
+is superseded by `histrow.py`.
+
+## 5. Xbox -> GameCube (`mvp_xb2gc.py`, `lib/xb2gc.py`)
+Every section is converted with the inverse of the GC->Xbox rule. A GC dynasty `.gci` is the template for
+the kept pieces (GC pad bytes, the per-dynasty word, the object block in 3.5) and for the memory card header.
+History keeps the last 6 rows per player, as GameCube does. The stream-end marker value is its own offset + 4,
+and the filler after it is `BB` at even and `55` at odd payload offsets. Checksums [0]/[1] are recomputed
+(`gc_checksums`). Checks:
+- Round trip GC -> Xbox -> GC on the three KC saves: identical up to the history section, except the
+  template-kept pieces.
+- History differs because GC->Xbox fills in older real-life seasons from the Xbox template. The GameCube save
+  had already dropped them; KC had dropped them for 828 players.
+- The fresh Xbox template, the native Houston 2006 dynasty and a converted save all built valid .gci files,
+  and the GC->Xbox converter reads each one back.
+- In-game test in Dolphin: works. The KC round trip, the Astros (native Xbox, 2006) dynasty and a renamed fresh save all load.
+  Renaming needs the s32 at 0x2084 recomputed: without it the game says the file is corrupt.
+
+## 6. Open items
+- The 9 values in 3.5, s27/s28 and f15 in 3.7, and the per-dynasty word in the 1 KB block are unidentified.
+- Only mid-season saves are tested. The game does not save in the offseason; playoff saves are untested.
+- The team table map (`teamconv`) is learned, not from a struct: bits that were constant in the fresh pair
+  are written as 0. No visible problem so far.
+
+## Player mood (the Current Contract screen)
+
+The screen's status ("MLB Everyday", "AA Ace" ...) is the player record's f32 (the game's player field 0x32, read for
+the screen at 0x208A95): a hitter's is league * 4 + (0 Indispensable, 1 Everyday, 2 Situational, 3 Backup), a
+pitcher's league * 5 + (0 Ace, 1 Starter, 2 Spot Starter, 3 Closer, 4 Relief), league 0 MLB, 1 AAA, 2 AA, 3 A (the
+names are FEENG.LOC 0x3F47-0x3F4E, 0x4E3F; leagues 0x3FB7-0x3FB9, 0x5A1A). Checked against 86 of the 88 screens of the
+2007-07-31 Royals save (the 86th, Harvey, f32 Situational, the screen Everyday). An earlier pass missed it.
+
+Happiness (default.xbe 0x474BF0; the debug lines DBGHAPPY1-7 at 0x23E8E8 name the parts; news05.happiness has it
+all): four parts, individual, team, role and contract, each scored out of 25 (24 for the first and the role).
+- Weights: by the player's f1B (0-3), a row of 0x636098: individual, team, role, contract = 0.3/0.05/0.3/0.35,
+  0.3/0.15/0.3/0.25, 0.25/0.3/0.25/0.2, 0.25/0.4/0.2/0.15. Before his club's 15th game the team, role and contract
+  weights slide from 0.2/0.2/0.4 (0x6360DC) to his row. The individual weight is his row's times how much he's
+  played at any level this season, full from 4 games pitched or 50 plate appearances (0x45F780).
+- The role part scales the individual and team parts: times 0.5 + 0.5 x role / 25. The total is the weighted sum
+  over its most, made 0-100. On his club's trading block (the team block's three keys at +0x1D4, 0x448400) it moves
+  15 toward 50 (0x474EF2). Clamped 0-100.
+- Role (0x45FBA0): the status he expects (f32) against the one his playing time earns, on the same scale. Before 15
+  games, 13. A hitter's (0x45FA40) is from his plate appearances a team game (the game's stat 11, AB + BB + SF):
+  over 4.2 Indispensable, 3.5 Everyday, 2.65 Situational, 1.35 Backup; under that, a league down after 20 games. A
+  pitcher's (0x45FAD0), by each 20 team games: in the rotation, Ace if his starts keep up (1, 4, 8 ... 32,
+  0x5AF174), else Starter; out of it, Starter, then Spot Starter by starts (0x5AF17D, 0x5AF186), Closer at 0.2 save
+  chances (saves + blown saves) a game, then Relief by innings (more than 0x5AF18F: 16 by the 40th game), and below.
+  Earned Indispensable/Everyday or Ace/Starter: 24 whatever he expects; else expected - earned: 2 or more 24, 1 18,
+  0 13, -1 8, -2 or less 0. The batting order doesn't count.
+- Individual (0x4741D0), graded by 0x1D29C0: x expected, h = f x; over x + h 24, over x + h/2 15, under x - 2h 0,
+  at least x - h/2 12, else 9. A hitter against his ratings (contact and power the average of the two hands, 0-1):
+  home runs against (0.4586 power - 0.1627) x hits, f 0.1, 25%; his average against 0.2858 contact + 0.0395 (f 0.04:
+  over 4% more 24, 2% 15, 8% less 0, else 12), 65%; steals against (0.2548 speed^2 - 0.0555) x (H - (TB - H) / 4 +
+  BB), f 0.1, 10%; RBI against last season's are graded too, weighted 0. A pitcher against last season's line
+  (the season table's mode 0) as much of it as his club's games / 162 (10 wins, 10 saves or 100 strikeouts when
+  it's 0; ERA 4.2): by the role his playing time earns, a Closer saves 60% (f 0.3), strikeouts 20% (f 0.1), ERA 40%;
+  Relief strikeouts 40% (f 0.15), ERA 60%; anyone else wins 40% (f 0.2), strikeouts 20% (f 0.1), ERA 40%. ERA is
+  all or nothing: under last season's by less than 15% (25% for Relief) 24, else 0 (the code negates the other marks
+  wrongly, so the middle grades never happen).
+- Team (0x45F910): before 15 games 13; else by the club's winning percentage (over .600, .550, .500, .475, .425,
+  .375, else: 0x6360E8) in the row of its expectation (the team record's field 0x37: word 3 bits 29-31, team table at
+  payload 0x1B3F, 0 expected to win ... 5 rebuilding; rows at 0x5AF10C), plus 0-10 from your own club's last game
+  ([[db+4]+0x200], its grade 0-255 from 0x1BDD20, the HappyTrack log's "Grade"; +0x201, whether you won; set at
+  0x1D078E each game day): grade under 4 lost 4 won 6, 4-6 lost 2 won 8, 7 or more lost 0 won 10 (0x5AF104); 8 for
+  a minor leaguer. Kept in memory, not the save. So every big-leaguer's mood moves a little with your last game.
+- Contract: f34 + f35 + f36, set when he signs (0x1B7F20, from the deal, what he asked and the least he'd take):
+  f34 his pay (2 what he asked or more, 17 points; 1 between, 9; 0 at or under the least, 0), f35 the years (2 as
+  many as he asked, 4; 0 fewer, 0), f36 the promised role against the one he'd take (2 the same; each step bigger
+  +1, smaller -1, 0-4 points; 9-12 give 8-24 but aren't set there). Most players are 2, 2, 2 (23); the screens'
+  "vastly underpaid" (Webb) is 0, 0, 2.
+- The player record's fields by the game's own names: the playerattrib_ strings (0x59DDAC on, last first) are
+  fields 0x00-0x36 in order (0x05 primary_position, 0x16 starpower, 0x18 salary, 0x1B personality, 0x1E injurytype
+  and 0x34-0x36 the contract adjustments, as already found). So 0x1C is playedtoday and 0x1D energylevel, 0-100,
+  100 rested: everyday players 91-94 in a season, a starting catcher 70, bench players 100. Pitchers have it too,
+  apart from their stamina left (the pitching record's bits 167-173). `Editor.energy`.
+- A created player (`Editor.create_player`): the worst free agent's record of his kind (`worst_free_agent`: the lowest
+  0-1 value; a pitcher's record has a pitching line, a hitter's none), every table line but the ratings' cleared, his history group gone,
+  f07 2 (as every player outside the database has), f16/f17 (stars, prospect) 0, no contract, f1D energy 100,
+  f34-f36 2, 2, 2; then named, placed and rated. Signed, and read back by the Save Editor and League News.
+- In a contract talk (0x462C35) the role a player asks for is capped at his status while he's under contract.
+- Team chemistry (0x474FB0): the club's players' happiness, each counted by (star level + 1)^2 (his field 0x16, f16:
+  a 5-star counts 25 times a 1-star); 70 with no players. It's EA's "Team Chemistry". It matters in games (0x1B5940,
+  0x1D159A): your club's (and only yours; CPU against CPU gets none) becomes (chemistry / 100 - 0.5) x 2, -1 to 1,
+  and at the game's start (0x1D1180, 0x1B4870) five of each player's ratings in the in-game copies (fields 4, 9, 14,
+  19, 24 of [team+0xC64]) are made x (1 + that x 0.07) for your club and x (1 - that x 0.07) for the other: up to 7%
+  either way. EA's debug menu can fake it ("Fake Game Impact", 0x6572A4/0x6572A8). HappyTrack (0x49D4F0 starts it,
+  0x49D640 records a day, called from 0x4A2280) keeps your MLB, AAA, AA and A clubs' chemistry and winning
+  percentage and your last game's grade each day; the debug lines on the Current Contract screen are the byte at
+  0x65829E. MVP05-Plus hooks 0x1B4870 (its argument is that -1 to 1) to scale it for the *Team chemistry's effect*
+  setting; the game's own Team Chemistry Effect option ([[db+4]+0x1F8], text 20414) still turns it off altogether.
+- f1B is spread evenly over 0-3 (3,225 players in the 2007 save: 790/810/813/812) and kept from season to season:
+  the game seems to deal it at random, and never shows or names it. MVP05-Plus calls the rows Contract first, Role
+  first, Balanced and Team first.
+- What a player asks for (0x462720, a contract talk): his age (capped 44; 18 with no salary), star level, value
+  (0x1BFC20) and position; a price from his value (0x44BB80), and the asking price his pay now + (that - his pay) x
+  0.55 for a pitcher, 0.27 for C/1B/2B/3B/SS, 0.41 for the rest. The least he'll take is the asking price less
+  (0-3 at random + 0/2/4/7 by his f1B) percent: a contract-first player gives up the least, a team-first one up to 10%.
+  Under contract and not a free agent, neither is under his pay now. Rounded to the salary steps, capped at step
+  0x2143. The units: 100 + 33 x the salary step (f18), so 100 is $100K and 8515 (0x2143) step 255, $25.6M; his pay
+  now is 33 x f18 + 100, and the ask and the least go back to steps by (units - 100) / 33, cut down. The price
+  (0x44BB80) from his value v (0-1, 0x1BFC20): pitchers (position codes 0 and 10) e^(8.5 - 0.0000055 x d^2) with
+  d = 1200 x (1.1 - v); C/1B/2B/3B/SS (1-5) e^(9.5 - 0.1837 x sqrt(d)) and the rest e^(9 - 0.1475 x sqrt(d)), both
+  with d = 1200 x (0.95 - v); d kept to 0-1200, the price to 0-8515. An infielder's price drops faster than an
+  outfielder's as his value falls; a pitcher's barely moves until his value is well down.
+  The value (0x19B400, its inputs gathered by 0x1BFC20): each rating as a share of its top (the tables' own tops,
+  0x19F790/0x1A1580/0x1A2C50: 100 for contact, power, speed, stamina and control, 101 for fastball velocity, 15
+  for the 0-15 ones; bottoms all 0), plus 0.025 x (star level + 1), capped at 1. Contact and power count right-handed
+  pitching twice: (2 x vs RHP + vs LHP) / 3. By position (case table 0x19B6E8):
+    C: contact 0.25, power 0.3, arm + accuracy 0.15 each.
+    1B, LF, DH: contact 0.4, power 0.45.
+    2B, SS, CF, IF, OF, UTIL: contact 0.3, power 0.2, fielding + accuracy 0.1 each, speed 0.15.
+    3B, RF: contact 0.3, power 0.3, fielding 0.1, arm 0.15.
+    SP: fastball (control + velocity) / 2 x 0.25, stamina 0.3, other pitches 0.3.
+    RP: fastball 0.3, other pitches 0.35, stamina 0.2.
+  "Other pitches" is the average of (movement + control) / 2 over pitches 2-5, stopping at the first empty one.
+  Velocity and the other pitches' speed don't count. `news05.contract_value`, `contract_price`, `contract_ask`.
+  The years from contract.csv's table by age and star level (0x636294-0x63629C), and the role he asks for and
+  the least he'll take from 0x462550 (by star, age and the club's field 0x36), capped at his status while he's
+  signed (0x462C35).
+- The org record's fields (the 84-byte records at payload 0x477), by the game's names (0x5A228C on, last first):
+  0 team_mlb, 1 team_aaa, 2 team_aa, 3 team_a, 4 mlb_manager, 5 minors_manager, 6-13 its coaches, scouts and
+  trainer, 14 is_franchise, 15 numyearsin, 16 tieratstart, 17 dailytrade, 18 cpu_accepted_trades (counted at
+  0x495C00 when a CPU club takes a trade), 19 tradecount, 20 spring, 21 budget (s21), 22-25 penalty1-4, 26-33
+  frangoal1-8, 34 completekeygoals.
+- How a CPU club judges a trade offered to it (0x496710 -> 0x495350, which returns 9 to take it). Only with the
+  dynasty's Fair Trades option on ([[db+4]+0x1E0]); with it off, any trade that leaves both organizations legal
+  (0x45E090) goes through. The trade record: side 0 (the offer, the user) players at +4 (count byte +0x10, club
+  +0x14), side 1 (the CPU) at +0x18 (count +0x24, club +0x28). In order, the first that fails gives the code:
+  0 a side offers nobody; 1 a player in it is injured (his f1E); 2 0x1C0420 (not worked out); 3 with Budgets on
+  ([[db+4]+0x1E4]) a club would go over its budget room (0x1C1090: budget s21 x 100000 + 100000, less its players'
+  pay (0x1C0E10) and, in owner mode, its staff's (0x1C0C90)) with the pay coming in less the pay going out, so its
+  payroll after over its budget (even when the trade cuts it); in owner mode the user's own club is skipped;
+  4 not enough value; 5 its best player for less. The value: each player's worth (0x44E380, from his record in the
+  club's list built by 0x4928C0, 52 bytes from +0x50: key, value 0x1BFC20, age (days since birth / 365), pay
+  (0x1AC660 of f18), f19, star f16, ...), with the CPU club's payroll tier s (the team record's field 0x36, word 3
+  bits 26-28, team_tier_payroll 0-5) and k = (5 - s) / 5:
+    worth = w x (1 - pay / top pay) + w x (1 - 0.04 x (age - 19)) + value^2 x (0.7 + 0.1 k) + 0.0125 x star,
+    w = 0.1 - 0.05 k.
+  It sums what it gets and what it gives (less 0.05 for each of its own players on its trading block, the three
+  keys at its team record +0x1D4). A side taking more players than it sends also gives up a roster spot: the first
+  player on its own list x 0.8 (one for two), 1.35 (one for three) or 0.55 (two for three), added to what it gives
+  (for the CPU) or to what it gets (for the other side). It takes the trade when what it gets less what it gives is
+  over -0.03, but with more than one player on a side only if the best it gives (before the trading block's 0.05) is
+  no more than 0.1 over the best it gets. `news05.trade_value`, `cpu_takes_trade`; the Save Editor's Trade tab.
+  Trade Finder (`editor05.find_trades`) searches the trades that pass, three a side at most, the same number
+  each way (the editor's trades swap roster spots, a farm player's too).
+- A roster block's pitching staff (after its key list: o + 300 + 4n) is five role lists in the order SP, LR, MR,
+  SU, CP, each (room bytes: 5, 3, 4, 2, 1; u32 count; u32 (the SP's next starter, else 0); count slot bytes): its
+  length goes with the counts, and every pitcher on a roster has a role in the saves read (11 on a big-league
+  club: 5, 2, 2, 1, 1). A trade of a hitter for a pitcher (MVP05-Plus `repair_block`) rebuilds them: roles keep
+  only pitchers, the starters and the closer refilled first (from the club's other pitchers, then the bullpen), the
+  rest in MR, LR, SU while there's room; each of the four lineups' gaps from the bench (the best fit for the
+  position), its pitcher's slot (byte 0) to a starter. The bytes after a role list that changes length move, the
+  stream's end marker (its u32 is its own offset + 4) moved with them and the 0x55/0xBB filler (0x55 at even
+  offsets) keeping the length. In a trade between two clubs the moves cancel out by the end of the rosters.
+  Checked on 882 roster blocks in 7 saves (dynasties and an owner mode): the counts vary as the game writes them
+  (LR 0-3, MR 1-3, SU 1-2; big-league clubs 5,2,2,1,1, 5,3,2,1,1 and 5,2,3,1,1), 39 blocks have a pitcher with no
+  role, the room bytes always repeat the list (zeros after), the u32 after the count is 0 but for the SP, and so the
+  rosters' end, and everything after it, already sits at a different offset in each save: the game reads the rosters
+  in order. A lineup's slot bytes (+0, 10: P, C ... RF, DH, 255 without the DH) point anywhere on the 25 (in 552 of
+  2,016 lineups they aren't the 0-7 pattern), and its three ints at +36 are positions from its batting order, not
+  slots. A trade that moves the save's end (a farm team's unassigned pitcher given a role) read back the same in the
+  Save Editor, League News and every player's ratings, and went to a GameCube owner mode and back.
+  Roster saves end the same way (one stream end marker, its u32 its own offset + 4, then about 1,100 bytes of
+  the filler), so the same trades work there.
+  The dynasty options by their storage at [db+4], u32 each, 1 on and 0 off: 0x1D8 Trade Deadline, 0x1DC CPU
+  Initiated Trades, 0x1E0 Fair Trades, 0x1E4 Budgets (the one trades check, 0x495492), 0x1E8 Budgets again (owner
+  mode's: owner saves have 0x1E4 0 and this 1), 0x1EC Financial Advisor, 0x1F0 Rained Out Games, 0x1F4 Energy
+  Level Effect, 0x1F8 Team Chemistry Effect. From the settings menu (0x4F2F00): each item holds its setting number
+  (+8) and its feeng.loc label (+0xC: 15502 Trade Deadline, 4080 CPU Initiated Trades, 4050 Fair Trades, 15503
+  Budgets, ...), and 0x4C79E0 maps setting 21-26 to 0x1D8-0x1EC, 30-32 to 0x1F0-0x1F8. In the save: the object's
+  serializer (0x19E990, vtable 0x5AE724) writes it at the payload's start, 13 ints in, so these are payload
+  0xF8-0x118, then the two bytes 0x200/0x201 (your last game's grade and whether you won) at 0x120 and the mode's
+  name ("Dynasty Mode", "Owner Mode") at 0x122. Every dynasty save checked has them all on. `Editor.options`.
+- EA's debug menu (strings at 0x5BB2CC on) also fakes the owner mode's owner rating, payroll, fan happiness and the
+  attendance of each part of the park (luxury boxes, outfield, field, upper and lower deck); those formulas aren't
+  worked out yet.
+- This season's big-league pitching (tagged table 21; table 18 last season's alike): 12 bytes a pitcher by his row in
+  the 1800-entry key list: G bits 0-7, IP 8-16, thirds 17-18, W 19-24, L 25-31, R 32-39, ER 40-47, SV 48-54, blown
+  saves 55-60, starts 64-69 (checked against the history of 324 big-league pitchers: news05._pitch_now). The
+  history's word 3 past the saves is filler in this season's row.
+
+## Fielding / Running ratings (the Edit Player screen)
+
+Player record fields, each 0-15, shown as 0-50 by tens and then 55-95 by fives, 15 as 99 (6 is 55; 15 read 99 on the screen): fielding f10,
+range f11, throwing strength f0E, throwing accuracy f0F, durability f12, stealing aggressiveness f14, baserunning f15
+(speed is f0D, 0-100 as shown). Checked against the screens of 25 Royals in the 2009 Opening Day save: every value.
+f0C and f13 are other ratings, not on this page.
+
+## Pitch types and movement
+
+Each pitch's type nibble: 1 changeup, 2 curveball, 5 sinker, 6 slider, 7 splitter, 8 two-seam fastball, 10 circle
+change, 12 knuckle curve (the Pitcher Ratings and Pitching Attributes screens of seven Royals, 2009 Opening Day save).
+The same codes as database.big's pitcher.dat (the pitch kind every five columns from 8; 1,226 of 1,430 pitchers
+alike in a 2008 spring save), whose pitchers name the rest: 3 knuckleball (Wakefield, Sparks, Niekro, Wilhelm), 4
+screwball (Spahn, Marichal, Mecir), 9 cutter (Rivera, Maddux, Buehrle), 11 forkball (Nomo, Hasegawa, Trachsel), 13
+palmball (Halladay, Palmer, Paige). 14 is the slurve, from the Trade Players cards of Matt Clement (sinker, slider,
+slurve: 5, 6, 14), Chad Bradford (changeup, sinker, slurve) and Brian Fuentes (changeup, curveball, slurve) in the 2009
+save; in the list order the save keeps. Movement is the low 4 bits at the pitch's own offset (64, 89, 114, 139), 0-15 on the
+same scale as the fielding ratings (8 is 65). The card's overall for a pitch is about 36.8 + 0.311 movement + 0.274
+control + 0.021 velocity (within 3 points for all 24 pitches).
+
+## Retirement: player keys recycled (MVP05-Plus)
+A retired player isn't flagged anywhere: over the winter the game gives his key, and his 60-byte record, to a player
+of the new draft class (KCR: 367 keys between the 2007 World Series and the 2008 spring, 332 the next winter; Tim
+Wakefield's key is Matt Wall's by 2009, his record's name bytes "Wall\0ield" over "Wakefield"). Undrafted players it
+lets go go the same way. The new player keeps the key: the database's row for it is then someone else (970 of its
+keys two seasons in, every one with a different birth date in the save; `news05.Database.bind`). 25 records are
+blank ("Default Default", born day 11689) in every save. Free agents are simply the players on no roster block, with
+no contract (f19 0).
+
+## 5. Roster saves (the Dynasty/Roster/Owner Save Editor)
+- An Xbox roster save's payload (936,960 B) is the same player tables as the first part of a dynasty's payload, 734
+  bytes earlier: the tags, key list, 60-byte records, rating tables and pitching records all read the same
+  (editor05 on the MVP-Roster-Toolkit-Native's Xbox and PC templates: Pujols 98/93 vs LHP, speed 59; Santana's
+  four pitches). The record's ratings and contract part is zeroed in some PS2 roster saves (MVP05Rosters-20260905).
+- Its 126 teams start at 0x35F8 (a u32 126 before), each a dynasty roster block's shape with a 44-byte tail (no
+  trading block or injured list); the walk ends at 0x12E69 (the toolkit's FORMAT-REFERENCE). The first 30 are the
+  big-league clubs in the franchises' order (each checked by its players' clubs). Signed as rosters05 signs.
+- A name: record bytes 8-19 (first) and 20-35 (last), as the layout reads it, Latin-1 ending in a 0. The key
+  isn't made from the name.
+- A free agent: a named player on no team and (in a dynasty) no injured list; nameless records are the game's
+  spares. A signing in the game is one roster move in 3.5's log (player, the club's key, day); a release isn't.
+- Lineups and the pitching staff (a block's start, dynasty and roster save alike): four 48-byte lineups (vs RHP with
+  DH, vs RHP without, vs LHP with, vs LHP without): bytes 0-9 the roster slot at P C 1B 2B 3B SS LF CF RF DH (255
+  none), 10-11 55 BB, 12-47 nine i32 positions in batting order; P is the day's starter. After the second key list
+  the five roles SP LR MR SU CP: a fixed array of 5/3/4/2/1 slots (active first, then 0), u32 count, u32 (0 but
+  the starters': the rotation's slot that starts the next game, one on a game: games played + 1, mod 5, for 29 of
+  30 clubs in four saves of a season, and 1 in spring), count slots. A count is a length in the save: roles are refilled, never resized.
+- The team directory (u32 126, u32 126, 126 x (key, index, index); at 0x154B in a dynasty) names each block's team
+  by its index: Angels 0, Royals 7, AL/NL All-Stars 30-31, the River Cats (AAA) 60. A club's farm teams are the
+  blocks from 30 on whose team the database puts in its organization. A call-up in the game is two roster moves.
+- The rest of a player, as MVP-Roster-Toolkit-Native's database_layouts.json has it (record bits on the record as
+  kept, not turned; the vs-LHP and vs-RHP rows are tables 9 and 10; the pitching record's bits are ours less 32):
+  checked against 1,600 players' known fields, and by sense (Pierre's bunting 15, Pettitte's pickoff 15).
+  Left + center + right is 100%, and fly balls + line drives + grounders + home runs is 100%.
+

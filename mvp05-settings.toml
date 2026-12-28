@@ -1,0 +1,121 @@
+display_mode = "fullscreen"
+# 0 x 0: your screen's own resolution (fullscreen then never switches the screen to another mode)
+width = 0
+height = 0
+render_percent = 100
+fps_cap = 60
+vsync = true
+# Low latency: at most one finished frame waits for the screen instead of up to three, for less delay between a
+# button and the screen. Off by default: it can stutter on a slower PC. Restart after changing.
+low_latency = false
+# Unlock everything (every stadium, team, player, jersey and Legend the game hides behind MVP points) for whoever
+# signs in, each time the game starts. Turned off again, what was unlocked stays unlocked in a profile once saved.
+unlock_all = false
+anisotropic_filtering = 16
+# Advertise Xbox 720p and HDTV AV pack on widescreen output. Restart after changing.
+xbox_720p = true
+# TV 480p: fullscreen in the TV's own 480p (720x480, which a TV shows 16:9), the 4:3 picture in the middle with black
+# bars at the sides, as a console in 480p on a widescreen TV. In place of display_mode, width and height above.
+tv_480p = false
+
+# MVP05-Plus: GameCube controllers and PlayStation pads play as on their own releases, with their button art
+# (gc_icons / ps2_icons beside the exe, made by the installer from your own discs).
+gamecube_layout = true
+gamecube_icons = true
+playstation_layout = true
+playstation_icons = true
+# How many save backups to keep in "save backups" (0: off).
+save_backups = 30
+# Games in a season's schedule. The game counts them in schedule.big when it starts; this is only used if it can't.
+# The Launcher's Schedule tab sets it.
+season_games = 162
+# Game Tweaks (the Launcher's Settings tab, Game Tweaks...).
+# How fast pitchers get their stamina back between games, as a percent of the game's own pace (100: as the game).
+# The game gives a pitcher back about a quarter of his stamina every day, so a starter is ready again two days after
+# a full start and relievers are almost never tired. At 50 a starter needs about four days, like a five-man rotation.
+pitcher_recovery = 100
+# How long injured players are out in a dynasty, as a percent of the game's own lengths (100: as the game).
+injury_length = 100
+# The Xbox's RAM in MB: 64 (as the console) or 128, which grows the game's heap from 41 MB to 97 MB for mods that
+# load more than the Xbox could hold.
+memory_mb = 64
+# Day games in daylight (lighting and sky) at the parks EA lit as dusk: Fenway, Turner Field, Crosley, Forbes,
+# the Polo Grounds, ...
+daylight_parks = false
+# The GameCube version's view: the game camera's field of view times 0.9, the field about 10% closer, as the
+# GameCube version sets it (the menus, scoreboard and other overlays as they are).
+gamecube_camera = false
+# The GameCube's black bars: the picture 448 lines tall in the TV's 480, with thin black bars above and below, as
+# the GameCube draws it. Made for 480 (4:3); in 720p it still takes the picture's top and bottom 7%.
+gamecube_bars = false
+# Low res pixels: the game drawn at the console's own low resolution (480, or 720 with xbox_720p) and each pixel
+# enlarged as a blocky square, the look of a console on a TV, in place of drawing at your screen's size. Not sharper:
+# render_percent isn't used while it's on.
+sharp_pixels = false
+# The GameCube version's loudness: the Xbox plays its sounds 6 dB down and the GameCube doesn't; this plays them as
+# loud as the GameCube (its loudest moments rounded off, not clipped).
+gamecube_loudness = false
+# The GameCube version's stereo: a little narrower than the Xbox's (the sides about 1.4 to 3 dB lower).
+gamecube_stereo = false
+# The stadium lighting: 0 the Xbox's, 1 the GameCube version's, 2 the PS2 version's (their light sets, from
+# gamecube\datafile.big or ps2\datafile.big, which the Launcher keeps when it reads that disc for the button art).
+console_lighting = 0
+# Rain: 0 as the game (showers in some games at SBC Park, and at Safeco Field at night), 1 the same at every
+# outdoor park, 2 rain in every game.
+rain = 0
+# Umpires and fielders away from the play are given the game's second-best player model (it has ten of them)
+# before its two simplest. The six at full detail stay six: the game's model files hold no more.
+player_full_detail = true
+# Dynasty tweaks (the game's data tables), as percents of the game's own (100: as the game):
+# how often ratings go up (dev_speed) and down (aging) each season, how often players retire, free agents' asking
+# prices; resign_chance 100 plus or minus points; rookie_quality 1 or 2 for more, 3 for fewer
+# star rookies.
+dev_speed = 100
+aging = 100
+retirement = 100
+contract_prices = 100
+resign_chance = 100
+rookie_quality = 0
+
+# MVP Baseball 2005 Access (blind accessibility via Prism speech & stereo audio cues)
+access_enabled = true
+access_log = true
+access_pitch_cues = true
+access_batting_cues = true
+access_slow_pitch = true
+access_fielding_cues = true
+access_hints_mode = true
+access_auto_announce = true
+access_cue_volume = 65
+
+# The keyboard plays as controller 1 when the game starts with no controller plugged in (plug one in and it takes over). Each control's
+# keys, separated by commas: a letter or digit, or Up Down Left Right Enter Space Backspace Tab Shift LeftShift
+# RightShift Ctrl LeftCtrl RightCtrl CapsLock Insert Delete Home End PageUp PageDown Comma Period Minus Equals
+# Semicolon Slash Backquote LeftBracket RightBracket Backslash Quote F1 F2 F4-F9 Numpad0-Numpad9 NumpadPlus
+# NumpadMinus NumpadMultiply NumpadDivide NumpadPeriod; "none" for no key. Esc, F3 and F10-F12 are the game's own.
+# Letters are the letters on your keyboard (W is W on an AZERTY one too, wherever it is).
+[keyboard]
+dpad_up = "Up"
+dpad_down = "Down"
+dpad_left = "Left"
+dpad_right = "Right"
+left_stick_up = "W"
+left_stick_down = "S"
+left_stick_left = "A"
+left_stick_right = "D"
+right_stick_up = "I"
+right_stick_down = "K"
+right_stick_left = "J"
+right_stick_right = "L"
+a = "Enter, Space"
+b = "Backspace"
+x = "Q"
+y = "E"
+black = "R"
+white = "F"
+left_trigger = "Z"
+right_trigger = "C"
+start = "Tab"
+back = "X"
+left_stick_click = "LeftShift"
+right_stick_click = "RightShift"

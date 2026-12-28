@@ -1,0 +1,39 @@
+__pycache__/
+# game files and anything made from them: never committed
+assets/*
+!assets/PUT-GAME-FILES-HERE.txt
+/generated/
+/gc_icons/
+/ps2_icons/
+*.iso
+*.xiso
+*.gcm
+*.rvz
+*.chd
+*.xbe
+*.big
+*.loc
+*.LOC
+# build output and what the game writes beside itself
+/build/
+/out/
+/dist/
+/*.exe
+/*.dll
+/*.pdb
+MVP05*.exe
+d3dcompiler_ms.dll
+/gcbridge
+/shader_cache/
+/screenshots/
+/hdd/
+/save backups/
+/logs/
+/*.log
+/gcbridge.out
+/mvp05.ico
+/mvp05-plus-launcher.json
+/third_party/prism/bin/*.pdb
+/*.zip
+/SHA256SUMS.txt
+*.dmp

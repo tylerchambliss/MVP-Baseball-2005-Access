@@ -1,0 +1,109 @@
+MVP Baseball 2005 Access - Accessibility Guide
+==============================================
+
+MVP Baseball 2005 Access brings native blind accessibility to the USA Original
+Xbox edition of MVP Baseball 2005 running natively on Windows. Speech output
+uses the Prism Speech Library to work directly with NVDA, JAWS, ZoomText,
+Windows OneCore, UI Automation, or SAPI5.
+
+1. REQUIREMENTS AND FIRST INSTALLATION
+--------------------------------------
+- 64-bit Windows 10 or 11 with Direct3D 12 and .NET Framework 4.8.
+- Your own legally acquired USA Original Xbox copy of MVP Baseball 2005
+  (Title ID 0x45410056) as an Xbox XISO/Redump .iso or extracted folder with
+  default.xbe.
+- A screen reader (NVDA or JAWS) and a controller: Xbox, PlayStation
+  (DualShock 3/4, DualSense), Nintendo Switch (Pro Controller / Joy-Con), or
+  GameCube controllers are supported natively. On Nintendo Switch controllers,
+  the bottom face button (Switch B) maps to Xbox A (confirm / swing), and the
+  right face button (Switch A) maps to Xbox B (back / cancel). Stereo
+  headphones are strongly recommended for directional cues.
+
+Steps:
+1. Run MVP.2005.Access.Setup.exe.
+2. Press Alt+B to select your Xbox .iso image (or Alt+F for an extracted folder).
+3. Press Alt+N to change the destination folder if desired.
+4. Press Alt+I to verify your image, extract assets locally, and build the game.
+5. Press Alt+S at any time for the status log.
+6. Start your screen reader, connect your controller, and open Play MVP 2005.exe.
+
+2. KEYBOARD SHORTCUTS
+---------------------
+F1              Repeat last spoken message.
+F2              Stop speech immediately.
+Shift+F2        Toggle speech mute on/off.
+F3 / Shift+F3   Step back / forward through speech history (50 entries).
+F5              Read full screen (menus) or full live game summary (gameplay).
+F6 / Shift+F6   Repeat latest notification / browse notification history (50).
+Shift+F7        Toggle batting audio cues.
+Shift+F8        Toggle pitching strike-zone and meter audio cues.
+Shift+F9        Toggle fielding and baserunning directional cues.
+Shift+F10       Play sequential demonstration of all stereo audio cues.
+Shift+F11       Toggle Accessibility Hints Mode (spoken gameplay guidance).
+F12             Context-sensitive help (includes active screen button legend).
+S               (Controller connected) Read score and inning.
+C               (Controller connected) Read count and outs.
+B               (Controller connected) Read baserunners.
+M               (Controller connected) Read batter and pitcher matchup and stamina.
+P               (Controller connected) Read selected pitch and repertoire.
+H               (Controller connected) Read controls help for the current phase.
+Ctrl+Shift+F12  Save a screenshot.
+Esc             Prompt to quit safely.
+
+3. CONTROLLER ACCESSIBILITY MODE
+--------------------------------
+Hold View (Back) for half a second until you hear a rising chime and
+"Accessibility." Game buttons are suppressed while active.
+
+X                   Repeat last spoken message.
+A                   Read current screen or live game summary.
+Y                   Context-sensitive help.
+D-pad Left / Right  Browse speech history.
+LB                  Read batter and pitcher matchup.
+RB                  Read score and inning.
+RT / LT             Repeat / browse notifications.
+Menu (Start)        Open spoken Accessibility Settings menu.
+Tap View (Back)     Exit Accessibility Mode ("Game controls").
+
+4. STEREO AUDIO CUES
+--------------------
+- Strike-Zone Aiming (Pitching): Tracks the game's real strike-zone target with
+  anti-twitch smoothing. 0-95% stick deflection stays inside the strike zone
+  and 95-100% reaches the outside ball rim. Stereo pan = inside/outside,
+  pitch = low/high. Smooth sine tone = inside strike zone; triangle tone =
+  outside (ball).
+- Pitch Meter (Pitching): Rising tone as power fills, high bell at peak power,
+  3-beat return cadence with zero-drop tap capture, bright double-bell chime
+  inside the green accuracy sweet spot, and spoken lock/timing feedback
+  ("Perfect!", "Green!", "Early.", "Late.").
+- Umpire / Manager Argument Meter: Speaks live argument intensity percentage
+  and final outcome (ejection or team boost).
+- Batting Timing Sequence (3-Beat Metronome): Physics-locked 1-2-bell cadence
+  synced to real ball release and plate crossing time, with optional slow-motion
+  batting and pitching (access_slow_pitch = true). Beat 1 gives location/height
+  (sine = strike, dissonant buzz = ball); Beat 2 marks midpoint; Beat 3 bell is
+  your cue to swing. Zero-drop quick-tap latching prevents accidental slow-mo
+  check-swing aborts, and missed swings get coaching feedback ("Early swing."
+  / "Late swing.").
+- Fielding Radar & Fielded Cue: Live 3D stereo radar pings track batted balls
+  (left/center/right pan, low = grounder, mid = liner, high bell = fly ball,
+  louder as the ball gets closer), followed by a double-tap chime when fielded.
+- Live Play-by-Play Events: Automatically announces contacts, foul/fair balls,
+  home runs, strikeouts, walks, outs, errors, steals, wild/passed balls,
+  pitch speeds, score/count/inning changes, and baserunners on 1st/2nd/3rd.
+- Accessibility Hints Mode (Shift+F11 or Hold View -> Menu -> Accessibility
+  hints; access_hints_mode in mvp05-settings.toml): Real-time spoken hints
+  for batting/pitching role at each half-inning, strike-zone position
+  ("Strike zone, high left" / "Outside zone, low right"), pitch meter timing
+  ("Release!" / "Tap!"), batting aim and swing/take guidance ("Lined up,
+  swing!" / "Ball, take it!"), batted-ball direction, which base and button
+  and when to advance or retreat runners (Left Trigger / Right Trigger).
+  Slow-motion batting and pitching can also be toggled in the Accessibility
+  Settings menu (Hold View -> Menu) or via access_slow_pitch in
+  mvp05-settings.toml.
+
+5. LEGAL NOTICE
+---------------
+This project includes NO copyrighted game ROMs, ISOs, XBE files, or extracted
+game assets. Users must provide their own legally acquired USA Original Xbox
+copy of MVP Baseball 2005.

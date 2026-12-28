@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>MVP Baseball 2005 Access — Accessibility Guide</title>
+  <style>
+    body { font-family: Segoe UI, Arial, sans-serif; line-height: 1.55; max-width: 52rem; margin: 2rem auto; padding: 0 1.25rem; color: #111; }
+    h1, h2, h3 { line-height: 1.25; }
+    table { border-collapse: collapse; width: 100%; margin: 1rem 0; }
+    th, td { border: 1px solid #888; padding: 0.45rem 0.65rem; text-align: left; vertical-align: top; }
+    th { background: #eef3f8; }
+    .skip { position: absolute; left: -9999px; }
+    .skip:focus { position: static; display: inline-block; margin-bottom: 1rem; padding: 0.4rem 0.7rem; background: #003a70; color: #fff; }
+  </style>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to main content</a>
+  <main id="main">
+    <h1>MVP Baseball 2005 Access — Accessibility Guide</h1>
+    <p>MVP Baseball 2005 Access brings native blind accessibility to the USA Original Xbox edition of MVP Baseball 2005 running natively on Windows. Speech output uses the <strong>Prism Speech Library</strong> to speak directly through NVDA, JAWS, ZoomText, Windows OneCore, UI Automation, or SAPI5.</p>
+
+    <section aria-labelledby="sec-install">
+      <h2 id="sec-install">1. Requirements &amp; First Installation</h2>
+      <ul>
+        <li>64-bit Windows 10 or 11 with Direct3D 12 and .NET Framework 4.8.</li>
+        <li>Your own legally acquired USA Original Xbox copy of <strong>MVP Baseball 2005</strong> (Title ID <code>0x45410056</code>) as an Xbox XISO/Redump <code>.iso</code> file or an extracted folder containing <code>default.xbe</code>.</li>
+        <li>A screen reader such as NVDA or JAWS, and a supported controller: <strong>Xbox</strong>, <strong>PlayStation</strong> (DualShock 3/4, DualSense), <strong>Nintendo Switch</strong> (Pro Controller / Joy-Con), or <strong>GameCube</strong>. On Switch controllers, the bottom button (Switch <strong>B</strong>) maps to Xbox <strong>A</strong> (confirm / swing), and the right button (Switch <strong>A</strong>) maps to Xbox <strong>B</strong> (back / cancel). Stereo headphones are strongly recommended for pitching, batting, and fielding cues.</li>
+      </ul>
+      <ol>
+        <li>Run <strong>MVP.2005.Access.Setup.exe</strong>.</li>
+        <li>Press <strong>Alt+B</strong> to choose your Xbox <code>.iso</code> image, or <strong>Alt+F</strong> to choose an already-extracted folder containing <code>default.xbe</code>.</li>
+        <li>Press <strong>Alt+N</strong> if you want to change the installation folder.</li>
+        <li>Press <strong>Alt+I</strong> to verify your game image, extract assets locally, and build the game executable on your PC.</li>
+        <li>Press <strong>Alt+S</strong> at any time to focus the live status log.</li>
+        <li>Start your screen reader, connect your controller, and open <strong>Play MVP 2005.exe</strong>.</li>
+      </ol>
+    </section>
+
+    <section aria-labelledby="sec-keyboard">
+      <h2 id="sec-keyboard">2. Keyboard Accessibility Shortcuts</h2>
+      <table>
+        <caption>Global and in-game keyboard shortcuts</caption>
+        <thead>
+          <tr><th scope="col">Key</th><th scope="col">Action</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>F1</td><td>Repeat the last spoken message.</td></tr>
+          <tr><td>F2</td><td>Stop speech immediately.</td></tr>
+          <tr><td>Shift+F2</td><td>Toggle speech mute on or off.</td></tr>
+          <tr><td>F3 / Shift+F3</td><td>Step back or forward through the last 50 spoken messages.</td></tr>
+          <tr><td>F5</td><td>Read the full screen (menus) or full live game summary (gameplay).</td></tr>
+          <tr><td>F6 / Shift+F6</td><td>Repeat the latest notification or browse up to 50 captured notifications.</td></tr>
+          <tr><td>Shift+F7</td><td>Toggle batting audio cues.</td></tr>
+          <tr><td>Shift+F8</td><td>Toggle pitching strike-zone and meter audio cues.</td></tr>
+          <tr><td>Shift+F9</td><td>Toggle fielding and baserunning directional cues.</td></tr>
+          <tr><td>Shift+F10</td><td>Play a full sequential demonstration of all stereo audio cues (strike zone, pitch meter, batting release and arrival, fielding pings).</td></tr>
+          <tr><td>Shift+F11</td><td>Toggle Accessibility Hints Mode (spoken gameplay guidance).</td></tr>
+          <tr><td>F12</td><td>Read context-sensitive help (includes active screen button legend).</td></tr>
+          <tr><td>S (with controller connected)</td><td>Read score, inning, and half-inning.</td></tr>
+          <tr><td>C (with controller connected)</td><td>Read balls, strikes, and outs.</td></tr>
+          <tr><td>B (with controller connected)</td><td>Read baserunners.</td></tr>
+          <tr><td>M (with controller connected)</td><td>Read batter and pitcher matchup and stamina.</td></tr>
+          <tr><td>P (with controller connected)</td><td>Read selected pitch, repertoire, and last pitch result.</td></tr>
+          <tr><td>H (with controller connected)</td><td>Read controls help for the current baseball phase.</td></tr>
+          <tr><td>Ctrl+Shift+F12</td><td>Save a PNG screenshot (moved from F12 so F12 gives help).</td></tr>
+          <tr><td>Esc</td><td>Prompt to quit safely (warns not to quit while saving).</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section aria-labelledby="sec-controller">
+      <h2 id="sec-controller">3. Controller Accessibility Mode</h2>
+      <p>Hold <strong>View (Back)</strong> for half a second until you hear a rising chime and &ldquo;Accessibility.&rdquo; While Accessibility Mode is active, controller buttons read information instead of controlling the game.</p>
+      <table>
+        <caption>Controller Accessibility Mode commands</caption>
+        <thead>
+          <tr><th scope="col">Button</th><th scope="col">Action</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>X</td><td>Repeat last spoken message.</td></tr>
+          <tr><td>A</td><td>Read the current screen or live game summary.</td></tr>
+          <tr><td>Y</td><td>Context-sensitive help.</td></tr>
+          <tr><td>D-pad Left / Right</td><td>Step backward or forward through speech history.</td></tr>
+          <tr><td>LB</td><td>Read batter and pitcher matchup.</td></tr>
+          <tr><td>RB</td><td>Read score and inning.</td></tr>
+          <tr><td>RT / LT</td><td>Repeat latest notification / step through notification history.</td></tr>
+          <tr><td>Menu (Start)</td><td>Open the spoken Accessibility Settings menu (Up/Down choose, A toggles, B closes).</td></tr>
+          <tr><td>Tap View (Back)</td><td>Exit Accessibility Mode (falling chime, &ldquo;Game controls&rdquo;).</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section aria-labelledby="sec-cues">
+      <h2 id="sec-cues">4. Stereo Audio Cues</h2>
+      <ul>
+        <li><strong>Strike-Zone Aiming (Pitching):</strong> Smooth, anti-twitch aiming maps 0&ndash;95% stick deflection to the strike zone and 95&ndash;100% to the outside ball rim. Left/right stereo pan matches inside/outside position, and tone pitch rises from low to high. A smooth sine tone indicates inside the strike zone; a softer triangle tone indicates outside the zone (ball).</li>
+        <li><strong>Pitch Meter (Pitching):</strong> Rising sweep while power builds, a crisp high bell at peak power, a 3-beat return cadence with zero-drop tap capture, a bright double-bell chime inside the green accuracy sweet spot, and spoken lock/timing feedback (<em>Perfect!</em>, <em>Green!</em>, <em>Early.</em>, <em>Late.</em>).</li>
+        <li><strong>Umpire / Manager Argument Meter:</strong> Announces live argument intensity percentage and final outcome (ejection or team boost).</li>
+        <li><strong>Batting Timing Sequence (3-Beat Metronome):</strong> Physics-locked <strong>1 &ndash; 2 &ndash; bell</strong> cadence synced to real ball release and flight time, with optional slow-motion pitching and batting (<code>access_slow_pitch = true</code>). Zero-drop quick-tap latching prevents accidental slow-motion check-swing aborts, and missed swings receive coaching feedback (<em>Early swing.</em> / <em>Late swing.</em>).</li>
+        <li><strong>Ball in Play (Fielding):</strong> Directional ping panned left, center, or right; low pitch for grounders, middle for liners, high bell for fly balls.</li>
+      </ul>
+    </section>
+
+    <section aria-labelledby="sec-settings">
+      <h2 id="sec-settings">5. Settings File Options</h2>
+      <p>Close the game before editing <code>mvp05-settings.toml</code>:</p>
+      <ul>
+        <li><code>access_enabled = true</code> &mdash; master switch for accessibility features.</li>
+        <li><code>access_hints_mode = true</code> &mdash; spoken real-time gameplay hints (<code>Shift+F11</code>).</li>
+        <li><code>access_pitch_cues = true</code> &mdash; strike-zone and pitch-meter stereo tones.</li>
+        <li><code>access_batting_cues = true</code> &mdash; physics-locked 3-beat batting cues.</li>
+        <li><code>access_slow_pitch = true</code> &mdash; slow-motion pitching return and batting pitch flight (with zero-drop tap latching).</li>
+        <li><code>access_fielding_cues = true</code> &mdash; directional ball-in-play pings.</li>
+        <li><code>access_auto_announce = true</code> &mdash; automatic inning, batter, count, and out callouts.</li>
+        <li><code>access_cue_volume = 65</code> &mdash; cue synthesizer volume (0 to 100).</li>
+        <li><code>access_log = true</code> &mdash; writes <code>mvp05-access-speech.log</code> beside the executable for troubleshooting.</li>
+      </ul>
+    </section>
+
+    <section aria-labelledby="sec-credits">
+      <h2 id="sec-credits">6. Credits &amp; Legal Notice</h2>
+      <p>MVP Baseball 2005 Access does not include any copyrighted game ROMs, ISOs, XBE files, or extracted game assets. Built on the open-source work of TGP482 (<code>XboxXBERecomp</code>), maddog847 (<code>MVP-Baseball-2005-XBERecomp</code>), spy_jam (<code>MVP05-Plus</code>), Matthew Duffell-Hoffman / ethindp (<code>Prism</code>, MPL-2.0), and inspired by Paws Together Gaming (<code>NFL-2K5-Access</code>).</p>
+    </section>
+  </main>
+</body>
+</html>
