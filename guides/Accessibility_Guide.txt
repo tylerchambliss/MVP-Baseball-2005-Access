@@ -45,7 +45,8 @@ S               (Controller connected) Read score and inning.
 C               (Controller connected) Read count and outs.
 B               (Controller connected) Read baserunners.
 M               (Controller connected) Read batter and pitcher matchup and stamina.
-P               (Controller connected) Read selected pitch and repertoire.
+E               (Controller connected) Read current pitcher stamina and fatigue status.
+P               (Controller connected) Read pitcher stamina, selected pitch, and repertoire.
 H               (Controller connected) Read controls help for the current phase.
 Ctrl+Shift+F12  Save a screenshot.
 Esc             Prompt to quit safely.
@@ -59,7 +60,8 @@ X                   Repeat last spoken message.
 A                   Read current screen or live game summary.
 Y                   Context-sensitive help.
 D-pad Left / Right  Browse speech history.
-LB                  Read batter and pitcher matchup.
+D-pad Up / Down     Read pitcher stamina / read pitch info (with stamina).
+LB                  Read batter and pitcher matchup (with stamina).
 RB                  Read score and inning.
 RT / LT             Repeat / browse notifications.
 Menu (Start)        Open spoken Accessibility Settings menu.
@@ -90,7 +92,8 @@ Tap View (Back)     Exit Accessibility Mode ("Game controls").
   louder as the ball gets closer), followed by a double-tap chime when fielded.
 - Live Play-by-Play Events: Automatically announces contacts, foul/fair balls,
   home runs, strikeouts, walks, outs, errors, steals, wild/passed balls,
-  pitch speeds, score/count/inning changes, and baserunners on 1st/2nd/3rd.
+  pitch speeds, score/count/inning changes, baserunners on 1st/2nd/3rd, and
+  automatic pitcher fatigue alerts (50%, 35%, 25%, and 15% stamina).
 - Accessibility Hints Mode (Shift+F11 or Hold View -> Menu -> Accessibility
   hints; access_hints_mode in mvp05-settings.toml): Real-time spoken hints
   for batting/pitching role at each half-inning, strike-zone position

@@ -106,6 +106,8 @@ X86_EXTERN_FUNC(__imp__sub_0022B2C0);  // Batter/Pitcher display updater (BATTER
 X86_EXTERN_FUNC(__imp__sub_00211A90);  // Player name formatter
 X86_EXTERN_FUNC(__imp__sub_000B0A30);  // ManagerArgument::KickItUpANotch()
 X86_EXTERN_FUNC(__imp__sub_000BEEF0);  // ManagerArgument::Finish(float level, bool* ejected, int* boost)
+X86_EXTERN_FUNC(__imp__sub_00017920);  // BatterAI::GetStickAim(float* out_x, float* out_y)
+X86_EXTERN_FUNC(__imp__sub_0001CC80);  // BatterAI::CommitSwingAim()
 
 namespace {
 
@@ -195,6 +197,11 @@ int g_prev_strikes = -1;
 int g_prev_away = -1;
 int g_prev_home = -1;
 int g_prev_play_state = -1;
+uint32_t g_last_stamina_pitcher = 0;
+int g_last_logged_stamina = -1;
+int g_stamina_alert_tier = 100;
+uint32_t g_last_named_pitcher = 0;
+uint32_t g_last_named_batter = 0;
 bool g_prev_meter_active = false;
 uint32_t g_prev_meter_phase = 0;
 uint32_t g_prev_needle_phase = 0;
@@ -241,6 +248,12 @@ bool g_batting_wrong_btn_b = false;
 float g_batting_swing_rem = 0.0f;
 uint8_t g_batting_prev_raw_face = 0;
 uint8_t g_pm_prev_raw_face = 0;
+float g_batting_flight_aim_x = 0.0f;
+float g_batting_flight_aim_y = 0.0f;
+bool g_batting_flight_aim_valid = false;
+float g_batting_slice_swing_x = 0.0f;
+float g_batting_slice_swing_y = 0.0f;
+bool g_batting_slice_swing_valid = false;
 int g_batting_ball_log_count = 0;
 float g_last_ball_x = 0.0f;
 float g_last_ball_y = 0.0f;
@@ -1156,7 +1169,72 @@ std::string Ordinal(int n) {
     }
 }
 
-void UpdateLiveMatchState() {
+bool ReadCurrentPitcherStamina(uint32_t session, int& out_pct, uint32_t& out_pitcher) {
+    out_pct = -1;
+    out_pitcher = 0;
+    if (!IsGuestReadable(session, 0x65C)) return false;
+    uint32_t pitcher = kernel::R32(session + 0x658u);
+    if (!pitcher || !IsGuestReadable(pitcher, 0x458)) return false;
+    uint32_t comp = pitcher + 0x400u;
+    if (kernel::R32(comp + 0x50u) == 0xFFu) {
+        out_pct = 0;
+        out_pitcher = pitcher;
+        return true;
+    }
+
+    float stam = ReadGuestFloat(comp + 0x2Cu) + ReadGuestFloat(comp + 0x30u);
+    if (!std::isfinite(stam) || stam < -1.0f || stam > 2.0f) return false;
+
+    // Warmup penalty mirrors sub_00086E80 -> sub_00086DD0 exactly.
+    uint32_t player_obj = kernel::R32(comp + 0x08u);
+    bool warmed = (IsGuestReadable(player_obj, 0x44C) && (kernel::G<uint8_t>(player_obj + 0x448u) & 0x01u) != 0) ||
+                  ((kernel::G<uint8_t>(comp + 0x48u) & 0x04u) != 0);
+    if (!warmed) {
+        int32_t role = int32_t(kernel::R32(comp + 0x4Cu));
+        int32_t idx = (role >= 0x0F && role <= 0x13) ? (role - 0x0F) : 0;
+        uint32_t req_addr = 0x00591DB0u + uint32_t(idx) * 4u;
+        int32_t req = IsGuestReadable(req_addr, 4) ? int32_t(kernel::R32(req_addr)) : 0;
+        int32_t cur = int32_t(kernel::R32(comp + 0x3Cu)) * 5 + int32_t(kernel::R32(comp + 0x34u));
+        if (cur < 0) cur = 0;
+        if (req > 0 && cur < req) {
+            float warmup = std::clamp(float(cur) / float(req), 0.0f, 1.0f);
+            float scale = IsGuestReadable(0x0058EB9Cu, 4) ? ReadGuestFloat(0x0058EB9Cu) : 0.0f;
+            if (std::isfinite(scale) && scale >= 0.0f && scale <= 2.0f) {
+                stam -= (1.0f - warmup) * scale;
+            }
+        }
+    }
+
+    stam = std::clamp(stam, 0.0f, 1.0f);
+    out_pct = std::clamp(int(stam * 100.0f + 0.5f), 0, 100);
+    out_pitcher = pitcher;
+    return true;
+}
+
+std::string FormatGuestPlayerName(X86Context& ctx, uint8_t* base, uint32_t player_obj, uint32_t flag) {
+    if (!base || !player_obj || !IsGuestReadable(player_obj, 0x650)) return {};
+    uint32_t self_ptr = kernel::R32(player_obj + 0x56Cu);
+    if (!self_ptr || !IsGuestReadable(self_ptr, 0x650)) return {};
+    uint32_t sess_ptr = kernel::R32(self_ptr + 0x3E4u);
+    if (!sess_ptr || !IsGuestReadable(sess_ptr, 0x6F8)) return {};
+    if (ctx.esp < 0x2000u || !IsGuestReadable(ctx.esp - 0x1000u, 0x1000u)) return {};
+
+    X86Context sub = ctx;
+    uint32_t out_buf = (sub.esp - 0x100u) & ~0xFu;
+    std::memset(base + out_buf, 0, 0x100u);
+
+    sub.esp = out_buf - 0x10u;
+    uint32_t args[4] = { 0xDEAD0001u, out_buf, player_obj, flag };
+    std::memcpy(base + sub.esp, args, sizeof(args));
+
+    __imp__sub_00211A90(sub, base);
+
+    std::string name = ReadGuestUtf16(out_buf, 64);
+    if (name.empty() || LooksLikeJunkLabel(name)) return {};
+    return name;
+}
+
+void UpdateLiveMatchState(X86Context& ctx, uint8_t* base) {
     uint32_t app = kernel::R32(0x00659E24);
     if (!app) app = kernel::R32(0x0065A690);
     if (!IsGuestReadable(app, 0x10)) return;
@@ -1193,6 +1271,27 @@ void UpdateLiveMatchState() {
     if (inning < 1 || inning > 40 || outs < 0 || outs > 3 || strikes < 0 || strikes > 3 || balls < 0 || balls > 4) return;
     if (away_score < 0 || away_score > 99 || home_score < 0 || home_score > 99) return;
 
+    int stam_pct = -1;
+    uint32_t pitcher_ptr = 0;
+    bool have_stamina = ReadCurrentPitcherStamina(session, stam_pct, pitcher_ptr);
+    if (!pitcher_ptr && IsGuestReadable(session, 0x65C)) {
+        pitcher_ptr = kernel::R32(session + 0x658u);
+    }
+    uint32_t batter_ptr = IsGuestReadable(session, 0x680) ? kernel::R32(session + 0x67Cu) : 0u;
+
+    bool need_pitcher = false;
+    bool need_batter = false;
+    {
+        std::lock_guard lock(g_state_lock);
+        need_pitcher = (pitcher_ptr != 0 && (pitcher_ptr != g_last_named_pitcher || g_snap.pitcher_name.empty()));
+        need_batter = (batter_ptr != 0 && (batter_ptr != g_last_named_batter || g_snap.batter_name.empty()));
+    }
+    std::string resolved_pitcher = need_pitcher ? FormatGuestPlayerName(ctx, base, pitcher_ptr, 0u) : std::string{};
+    std::string resolved_batter = need_batter ? FormatGuestPlayerName(ctx, base, batter_ptr, 0u) : std::string{};
+    bool log_stamina = false;
+    bool log_pitcher_name = false;
+    bool log_batter_name = false;
+
     std::vector<std::string> announcements;
     std::string phase_hint;
     {
@@ -1205,6 +1304,49 @@ void UpdateLiveMatchState() {
         g_snap.balls = balls;
         g_snap.away_score = away_score;
         g_snap.home_score = home_score;
+        if (!resolved_pitcher.empty()) {
+            if (g_snap.pitcher_name != resolved_pitcher || g_last_named_pitcher != pitcher_ptr) {
+                log_pitcher_name = true;
+            }
+            g_snap.pitcher_name = resolved_pitcher;
+            g_last_named_pitcher = pitcher_ptr;
+        }
+        if (!resolved_batter.empty()) {
+            if (g_snap.batter_name != resolved_batter || g_last_named_batter != batter_ptr) {
+                log_batter_name = true;
+            }
+            g_snap.batter_name = resolved_batter;
+            g_last_named_batter = batter_ptr;
+        }
+        if (have_stamina) {
+            g_snap.pitcher_stamina_pct = stam_pct;
+            g_snap.pitcher_stamina = std::to_string(stam_pct) + " percent";
+            bool half_changed = (g_have_live_state && (inning != g_prev_inning || top != g_prev_top));
+            if (pitcher_ptr != g_last_stamina_pitcher || half_changed) {
+                g_last_stamina_pitcher = pitcher_ptr;
+                g_stamina_alert_tier = 100;
+                g_last_logged_stamina = stam_pct;
+                log_stamina = true;
+            } else if (g_last_logged_stamina < 0 || std::abs(stam_pct - g_last_logged_stamina) >= 5) {
+                g_last_logged_stamina = stam_pct;
+                log_stamina = true;
+            }
+            if (g_have_live_state && human_pitching && access::g_auto_announce_events) {
+                if (stam_pct <= 15 && g_stamina_alert_tier > 15) {
+                    g_stamina_alert_tier = 15;
+                    announcements.push_back("Pitcher exhausted, stamina " + std::to_string(stam_pct) + " percent. Consider going to the bullpen.");
+                } else if (stam_pct <= 25 && g_stamina_alert_tier > 25) {
+                    g_stamina_alert_tier = 25;
+                    announcements.push_back("Pitcher low energy, stamina " + std::to_string(stam_pct) + " percent.");
+                } else if (stam_pct <= 35 && g_stamina_alert_tier > 35) {
+                    g_stamina_alert_tier = 35;
+                    announcements.push_back("Pitcher getting tired, stamina " + std::to_string(stam_pct) + " percent.");
+                } else if (stam_pct <= 50 && g_stamina_alert_tier > 50) {
+                    g_stamina_alert_tier = 50;
+                    announcements.push_back("Pitcher stamina at " + std::to_string(stam_pct) + " percent.");
+                }
+            }
+        }
         g_human_batting = human_batting;
         g_human_pitching = human_pitching;
 
@@ -1269,6 +1411,15 @@ void UpdateLiveMatchState() {
         g_prev_home = home_score;
     }
 
+    if (log_pitcher_name) {
+        LOGR("access: pitcher = \"%s\" (ptr=0x%08X)", resolved_pitcher.c_str(), pitcher_ptr);
+    }
+    if (log_batter_name) {
+        LOGR("access: batter = \"%s\" (ptr=0x%08X)", resolved_batter.c_str(), batter_ptr);
+    }
+    if (log_stamina) {
+        LOGR("access: pitcher_stamina %d%% (pitcher=0x%X)", stam_pct, pitcher_ptr);
+    }
     for (const auto& msg : announcements) {
         access::SpeakNotification(msg, true);
     }
@@ -1314,8 +1465,8 @@ void SampleStrikeZoneAim() {
 
     float lx = 0.0f, ly = 0.0f;
     access::GetPlayerLeftStick(lx, ly);
-    int sx = (lx < -0.45f) ? -1 : (lx > 0.45f ? 1 : 0);
-    int sy = (ly < -0.45f) ? -1 : (ly > 0.45f ? 1 : 0);
+    int sx = (lx < -0.35f) ? -1 : (lx > 0.35f ? 1 : 0);
+    int sy = (ly < -0.35f) ? -1 : (ly > 0.35f ? 1 : 0);
 
     std::string hint;
     {
@@ -2977,7 +3128,7 @@ X86_FUNC(sub_001FCC90) {
     __imp__sub_001FCC90(ctx, base);
     DepthGuard guard;
     if (!guard.entered) return;
-    UpdateLiveMatchState();
+    UpdateLiveMatchState(ctx, base);
 }
 
 static void SampleArgumentMeter() {
@@ -3154,11 +3305,18 @@ static void EndBattingPitchFlight(const char* reason) {
             g_batting_swung_this_pitch = false;
             g_batting_wrong_btn_b = false;
             g_batting_swing_rem = 0.0f;
+            g_batting_flight_aim_x = 0.0f;
+            g_batting_flight_aim_y = 0.0f;
+            g_batting_flight_aim_valid = false;
+            g_batting_slice_swing_x = 0.0f;
+            g_batting_slice_swing_y = 0.0f;
+            g_batting_slice_swing_valid = false;
             ended = true;
         }
     }
     if (ended) {
         access::SetBattingFlightActive(false);
+        access::ResetBattingSwingStick();
         access::ClearAnalogButtonLatches();
         LOGR("access: batting_pitch END (%s, bt=%.3f/%.3f elapsed=%lldms swung=%d swing_rem=%.3f wrong_b=%d)",
              reason, bt, fsec, elapsed_ms, was_swung ? 1 : 0, swing_rem, wrong_b ? 1 : 0);
@@ -3208,8 +3366,21 @@ static void UpdateBattingPitchAssist() {
             g_batting_swung_this_pitch = false;
             g_batting_wrong_btn_b = false;
             g_batting_swing_rem = 0.0f;
+            g_batting_flight_aim_x = 0.0f;
+            g_batting_flight_aim_y = 0.0f;
+            g_batting_flight_aim_valid = false;
+            g_batting_slice_swing_x = 0.0f;
+            g_batting_slice_swing_y = 0.0f;
+            g_batting_slice_swing_valid = false;
             timed_out = true;
         } else {
+            float flx = 0.0f, fly = 0.0f;
+            access::GetPlayerLeftStick(flx, fly);
+            if (std::hypot(flx, fly) >= 0.22f) {
+                g_batting_flight_aim_x = flx;
+                g_batting_flight_aim_y = fly;
+                g_batting_flight_aim_valid = true;
+            }
             g_batting_sim_frames++;
             fsec = g_batting_flight_sec;
             cur_t = g_batting_ball_released ? g_batting_ball_t : (float(g_batting_sim_frames) / 60.0f);
@@ -3240,6 +3411,7 @@ static void UpdateBattingPitchAssist() {
     }
     if (timed_out) {
         access::SetBattingFlightActive(false);
+        access::ResetBattingSwingStick();
         access::ClearAnalogButtonLatches();
         LOGR("access: batting_pitch END (timeout, elapsed=%lldms)", elapsed);
         return;
@@ -3296,6 +3468,14 @@ static void UpdateBattingPitchAssist() {
                 std::this_thread::sleep_for(std::chrono::milliseconds(std::min<int64_t>(4, rem_ms)));
 
                 input::Pad raw = input::PollRaw(0);
+                float rx = std::clamp(raw.lx / 32767.0f, -1.0f, 1.0f);
+                float ry = std::clamp(raw.ly / 32767.0f, -1.0f, 1.0f);
+                if (std::hypot(rx, ry) >= 0.22f) {
+                    std::lock_guard lock(g_state_lock);
+                    g_batting_flight_aim_x = rx;
+                    g_batting_flight_aim_y = ry;
+                    g_batting_flight_aim_valid = true;
+                }
                 uint8_t cur_mask = 0;
                 for (int i = 0; i < 4; i++) {
                     if (raw.analog[i] >= 128) cur_mask |= uint8_t(1u << i);
@@ -3312,6 +3492,11 @@ static void UpdateBattingPitchAssist() {
                             if (!g_batting_swung_this_pitch) {
                                 g_batting_swung_this_pitch = true;
                                 g_batting_swing_rem = rem;
+                            }
+                            if (std::hypot(rx, ry) >= 0.22f) {
+                                g_batting_slice_swing_x = rx;
+                                g_batting_slice_swing_y = ry;
+                                g_batting_slice_swing_valid = true;
                             }
                         }
                         LOGR("access: batting_input btn=A (slice) bt=%.3f/%.3f rem=%.3f elapsed=%lldms strike=%d",
@@ -3340,6 +3525,105 @@ static void UpdateBattingPitchAssist() {
         std::lock_guard lock(g_state_lock);
         g_last_slow_tick = SteadyClock::now();
     }
+}
+
+static void NormalizeSquareAim(float lx, float ly, float& ox, float& oy) {
+    float r = std::min(1.0f, std::hypot(lx, ly));
+    if (r < 0.18f) {
+        ox = 0.0f;
+        oy = 0.0f;
+        return;
+    }
+    float m = std::clamp((r - 0.18f) / 0.82f, 0.0f, 1.0f);
+    float angle = std::atan2(ly, lx);
+    float scale = 1.0f + (std::sqrt(2.0f) - 1.0f) * std::fabs(std::sin(2.0f * angle));
+    ox = std::clamp(std::cos(angle) * scale * m, -1.0f, 1.0f);
+    oy = std::clamp(std::sin(angle) * scale * m, -1.0f, 1.0f);
+}
+
+X86_FUNC(sub_00017920) {
+    // BatterAI::GetStickAim(float* out_x, float* out_y), ret 0x08
+    // Called inside sub_0001B350 right before camera-perspective and batter-handedness flips.
+    uint32_t out_x_ptr = kernel::R32(ctx.esp + 4);
+    uint32_t out_y_ptr = kernel::R32(ctx.esp + 8);
+    __imp__sub_00017920(ctx, base);
+    DepthGuard guard;
+    if (!guard.entered || !out_x_ptr || !out_y_ptr) return;
+    if (!IsGuestReadable(out_x_ptr, 4) || !IsGuestReadable(out_y_ptr, 4)) return;
+
+    bool human_bat = false;
+    bool slice_valid = false, flight_valid = false;
+    float slice_x = 0.0f, slice_y = 0.0f;
+    float flight_x = 0.0f, flight_y = 0.0f;
+    {
+        std::lock_guard lock(g_state_lock);
+        human_bat = g_human_batting;
+        slice_valid = g_batting_slice_swing_valid;
+        slice_x = g_batting_slice_swing_x;
+        slice_y = g_batting_slice_swing_y;
+        flight_valid = g_batting_flight_aim_valid;
+        flight_x = g_batting_flight_aim_x;
+        flight_y = g_batting_flight_aim_y;
+    }
+    if (!human_bat || !access::g_access_enabled || access::InAccessibilityMode()) return;
+
+    float ea_x = ReadGuestFloat(out_x_ptr);
+    float ea_y = ReadGuestFloat(out_y_ptr);
+    float live_x = 0.0f, live_y = 0.0f;
+    access::GetPlayerLeftStick(live_x, live_y);
+    float poll_x = 0.0f, poll_y = 0.0f;
+    bool poll_valid = false;
+    access::GetBattingSwingStick(poll_x, poll_y, poll_valid);
+
+    const char* src = "ea";
+    float use_x = ea_x, use_y = ea_y;
+    bool override_out = false;
+    if (std::hypot(live_x, live_y) >= 0.22f) {
+        src = "live";
+        use_x = live_x;
+        use_y = live_y;
+        override_out = true;
+    } else if (slice_valid) {
+        src = "swing";
+        use_x = slice_x;
+        use_y = slice_y;
+        override_out = true;
+    } else if (poll_valid) {
+        src = "swing";
+        use_x = poll_x;
+        use_y = poll_y;
+        override_out = true;
+    } else if (flight_valid) {
+        src = "flight";
+        use_x = flight_x;
+        use_y = flight_y;
+        override_out = true;
+    }
+
+    float final_x = ea_x, final_y = ea_y;
+    if (override_out) {
+        NormalizeSquareAim(use_x, use_y, final_x, final_y);
+        std::memcpy(base + out_x_ptr, &final_x, sizeof(final_x));
+        std::memcpy(base + out_y_ptr, &final_y, sizeof(final_y));
+    }
+    LOGR("access: batter_aim src=%s ea=(%.2f,%.2f) live=(%.2f,%.2f) applied=(%.2f,%.2f)",
+         src, ea_x, ea_y, live_x, live_y, final_x, final_y);
+}
+
+X86_FUNC(sub_0001CC80) {
+    // BatterAI::CommitSwingAim() — writes final Batter LR ([0x0064F9D8]) and UD ([0x0064F9DC]).
+    __imp__sub_0001CC80(ctx, base);
+    DepthGuard guard;
+    if (!guard.entered) return;
+    bool human_bat = false;
+    {
+        std::lock_guard lock(g_state_lock);
+        human_bat = g_human_batting;
+    }
+    if (!human_bat) return;
+    float lr = ReadGuestFloat(0x0064F9D8u);
+    float ud = ReadGuestFloat(0x0064F9DCu);
+    LOGR("access: batter_aim_commit lr=%.2f ud=%.2f", lr, ud);
 }
 
 X86_FUNC(sub_00219EB0) {
@@ -4133,6 +4417,12 @@ X86_FUNC(sub_00289520) {
                         g_batting_swung_this_pitch = false;
                         g_batting_wrong_btn_b = false;
                         g_batting_swing_rem = 0.0f;
+                        g_batting_flight_aim_x = 0.0f;
+                        g_batting_flight_aim_y = 0.0f;
+                        g_batting_flight_aim_valid = false;
+                        g_batting_slice_swing_x = 0.0f;
+                        g_batting_slice_swing_y = 0.0f;
+                        g_batting_slice_swing_valid = false;
                         g_batting_slow_active = slow;
                         g_batting_pitch_start = now;
                         g_last_slow_tick = now;
@@ -4143,11 +4433,20 @@ X86_FUNC(sub_00289520) {
                 }
                 if (start_assist) {
                     input::Pad raw = input::PollRaw(0);
+                    float rx = std::clamp(raw.lx / 32767.0f, -1.0f, 1.0f);
+                    float ry = std::clamp(raw.ly / 32767.0f, -1.0f, 1.0f);
+                    if (std::hypot(rx, ry) >= 0.22f) {
+                        std::lock_guard lock(g_state_lock);
+                        g_batting_flight_aim_x = rx;
+                        g_batting_flight_aim_y = ry;
+                        g_batting_flight_aim_valid = true;
+                    }
                     uint8_t mask = 0;
                     for (int i = 0; i < 4; i++) {
                         if (raw.analog[i] >= 128) mask |= uint8_t(1u << i);
                     }
                     g_batting_prev_raw_face = mask;
+                    access::ResetBattingSwingStick();
                     access::ClearAnalogButtonLatches();
                     access::SetBattingFlightActive(true);
                     LOGR("access: batting_timing flight=%.3fs evt_dt=%.3fs rel_t=%.3f cross_t=%.3f px=%.2f py=%.2f strike=%d slow=%d",
@@ -4420,22 +4719,48 @@ X86_FUNC(sub_0022B2C0) {
 
 X86_FUNC(sub_00211A90) {
     // Player name formatter: (out_utf16_buf, player_obj, flag)
+    // flag & 1 == 0: full name; flag & 1 == 1: first initial + last name.
     uint32_t out_buf = kernel::R32(ctx.esp + 4);
+    uint32_t player_obj = kernel::R32(ctx.esp + 8);
     uint32_t flag = kernel::R32(ctx.esp + 12);
     __imp__sub_00211A90(ctx, base);
     DepthGuard guard;
-    if (!guard.entered || !out_buf) return;
+    if (!guard.entered || !out_buf || !player_obj) return;
     std::string name = ReadGuestUtf16(out_buf, 64);
     if (name.empty() || LooksLikeJunkLabel(name)) return;
 
-    std::lock_guard lock(g_state_lock);
-    if (g_snap.in_game) {
-        if (flag == 0 && g_snap.batter_name != name) {
-            g_snap.batter_name = name;
-            LOGI("access: batter = \"%s\"", name.c_str());
-        } else if (flag != 0 && g_snap.pitcher_name != name) {
-            g_snap.pitcher_name = name;
-            LOGI("access: pitcher = \"%s\"", name.c_str());
+    uint32_t app = kernel::R32(0x00659E24);
+    if (!app) app = kernel::R32(0x0065A690);
+    if (!IsGuestReadable(app, 0x10)) return;
+    uint32_t session = kernel::R32(app + 0x08);
+    if (!IsGuestReadable(session, 0x680)) return;
+    uint32_t pitcher_ptr = kernel::R32(session + 0x658u);
+    uint32_t batter_ptr = kernel::R32(session + 0x67Cu);
+
+    bool log_batter = false;
+    bool log_pitcher = false;
+    {
+        std::lock_guard lock(g_state_lock);
+        if (g_snap.in_game) {
+            if (batter_ptr && player_obj == batter_ptr &&
+                (g_snap.batter_name.empty() || (flag & 1u) == 0u) &&
+                g_snap.batter_name != name) {
+                g_snap.batter_name = name;
+                g_last_named_batter = batter_ptr;
+                log_batter = true;
+            } else if (pitcher_ptr && player_obj == pitcher_ptr &&
+                       (g_snap.pitcher_name.empty() || (flag & 1u) == 0u) &&
+                       g_snap.pitcher_name != name) {
+                g_snap.pitcher_name = name;
+                g_last_named_pitcher = pitcher_ptr;
+                log_pitcher = true;
+            }
         }
+    }
+    if (log_batter) {
+        LOGR("access: batter = \"%s\" (ptr=0x%08X flag=%u)", name.c_str(), player_obj, flag);
+    }
+    if (log_pitcher) {
+        LOGR("access: pitcher = \"%s\" (ptr=0x%08X flag=%u)", name.c_str(), player_obj, flag);
     }
 }

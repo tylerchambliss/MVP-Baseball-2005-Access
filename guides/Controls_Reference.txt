@@ -54,7 +54,8 @@ X                    Repeat last speech
 A                    Read screen or live game summary
 Y                    Context-sensitive help
 D-pad Left / Right   Speech history previous / next
-LB                   Batter and pitcher matchup
+D-pad Up / Down      Pitcher stamina / pitch info (with stamina)
+LB                   Batter and pitcher matchup (with stamina)
 RB                   Score and inning
 RT / LT              Latest notification / notification history
 Menu (Start)         Accessibility Settings menu (includes Accessibility hints)

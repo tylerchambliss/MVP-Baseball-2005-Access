@@ -58,6 +58,9 @@ std::atomic<bool> g_batting_flight_active{false};
 std::atomic<uint32_t> g_batting_btn_events{0};
 std::atomic<int> g_latch_frames[6]{};
 std::atomic<int64_t> g_latch_expire_ms[6]{};
+std::atomic<float> g_batting_swing_lx{0.0f};
+std::atomic<float> g_batting_swing_ly{0.0f};
+std::atomic<bool> g_batting_swing_stick_valid{false};
 
 int64_t SteadyNowMs() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -197,6 +200,8 @@ void HandleAccessibilityButton(uint16_t pressed, const bool apressed[8]) {
     else if (apressed[kAnalogY]) ReadContextHelp();
     else if (pressed & kBtnLeft) HistoryPrev();
     else if (pressed & kBtnRight) HistoryNext();
+    else if (pressed & kBtnUp) ReadPitcherStamina();
+    else if (pressed & kBtnDown) ReadPitchInfo();
     else if (apressed[kAnalogLB]) ReadMatchup();
     else if (apressed[kAnalogRB]) {
         ReadScoreAndInning();
@@ -256,7 +261,20 @@ void SetBattingFlightActive(bool active) {
     g_batting_flight_active.store(active, std::memory_order_relaxed);
     if (!active) {
         g_batting_btn_events.store(0, std::memory_order_relaxed);
+        g_batting_swing_stick_valid.store(false, std::memory_order_relaxed);
     }
+}
+
+void GetBattingSwingStick(float& lx, float& ly, bool& valid) {
+    valid = g_batting_swing_stick_valid.load(std::memory_order_acquire);
+    lx = g_batting_swing_lx.load(std::memory_order_relaxed);
+    ly = g_batting_swing_ly.load(std::memory_order_relaxed);
+}
+
+void ResetBattingSwingStick() {
+    g_batting_swing_lx.store(0.0f, std::memory_order_relaxed);
+    g_batting_swing_ly.store(0.0f, std::memory_order_relaxed);
+    g_batting_swing_stick_valid.store(false, std::memory_order_release);
 }
 
 void LatchAnalogButton(int analog_idx, int hold_frames, int max_ms) {
@@ -304,6 +322,8 @@ void ReadCurrentScreen() {
             oss << " Pitching: " << s.pitcher_name;
             if (!s.pitcher_stamina.empty()) oss << ", stamina " << s.pitcher_stamina;
             oss << ".";
+        } else if (!s.pitcher_stamina.empty()) {
+            oss << " Pitcher stamina: " << s.pitcher_stamina << ".";
         }
         if (!s.pitch_selected.empty()) oss << " Selected pitch: " << s.pitch_selected << ".";
         Speak(oss.str(), true, "summary", true);
@@ -383,9 +403,32 @@ void ReadMatchup() {
         oss << "Pitcher: " << s.pitcher_name;
         if (!s.pitcher_stamina.empty()) oss << ", stamina " << s.pitcher_stamina;
         oss << ". ";
+    } else if (!s.pitcher_stamina.empty()) {
+        oss << "Pitcher stamina: " << s.pitcher_stamina << ". ";
     }
     if (oss.str().empty()) oss << "Matchup data not available yet.";
     Speak(oss.str(), true, "matchup", true);
+}
+
+void ReadPitcherStamina() {
+    GameSnapshot s = GetGameSnapshot();
+    if (!s.in_game) {
+        ReadCurrentScreen();
+        return;
+    }
+    if (!s.pitcher_stamina.empty()) {
+        std::string msg = !s.pitcher_name.empty()
+            ? ("Pitcher " + s.pitcher_name + ", stamina " + s.pitcher_stamina + ".")
+            : ("Pitcher stamina: " + s.pitcher_stamina + ".");
+        if (s.pitcher_stamina_pct >= 0 && s.pitcher_stamina_pct <= 15) {
+            msg += " Exhausted.";
+        } else if (s.pitcher_stamina_pct >= 0 && s.pitcher_stamina_pct <= 35) {
+            msg += " Getting tired.";
+        }
+        Speak(msg, true, "stamina", true);
+    } else {
+        Speak("Pitcher stamina not available yet.", true, "stamina", true);
+    }
 }
 
 void ReadPitchInfo() {
@@ -395,6 +438,7 @@ void ReadPitchInfo() {
         return;
     }
     std::ostringstream oss;
+    if (!s.pitcher_stamina.empty()) oss << "Pitcher stamina: " << s.pitcher_stamina << ". ";
     if (!s.pitch_selected.empty()) oss << "Selected pitch: " << s.pitch_selected << ". ";
     if (!s.pitch_repertoire.empty()) oss << "Repertoire: " << s.pitch_repertoire << ". ";
     if (!s.last_pitch_result.empty()) oss << "Last pitch: " << s.last_pitch_result << ".";
@@ -440,7 +484,7 @@ void ReadContextHelp() {
     GameSnapshot s = GetGameSnapshot();
     std::string msg = "MVP Baseball 2005 Access help. ";
     if (s.in_game) {
-        msg += "F5 reads full game summary. S reads score, C count and outs, B bases, M batter and pitcher matchup, P pitch info, H phase controls. ";
+        msg += "F5 reads full game summary. S reads score, C count and outs, B bases, M batter and pitcher matchup, E pitcher stamina, P pitch info and stamina, H phase controls. ";
     } else {
         msg += "F5 reads the full screen. ";
     }
@@ -450,7 +494,7 @@ void ReadContextHelp() {
     msg += "F1 repeats last speech. F2 stops speech, Shift plus F2 toggles mute. F3 and Shift plus F3 browse speech history. ";
     msg += "F6 repeats last notification, Shift plus F6 steps back. ";
     msg += "Shift plus F4 toggles slow-motion assist for batting and pitching. Shift plus F7 toggles batting cues, Shift plus F8 pitching cues, Shift plus F9 fielding cues, Shift plus F10 tests all audio cues, Shift plus F11 toggles accessibility hints. ";
-    msg += "On a controller, hold View for half a second for Accessibility Mode, then press X to repeat, A to read screen, Y for help, Menu for settings, or tap View to return to game controls.";
+    msg += "On a controller, hold View for half a second for Accessibility Mode, then press X to repeat, A to read screen, Y for help, D-pad Up for pitcher stamina, D-pad Down for pitch info, LB for matchup, RB for score, Menu for settings, or tap View to return to game controls.";
     Speak(msg, true, "help", true);
 }
 
@@ -556,6 +600,7 @@ bool ControlsMessage(void*, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* r
             if (wp == 'C') { ReadCountAndOuts(); if (result) *result = 0; return true; }
             if (wp == 'B') { ReadBases(); if (result) *result = 0; return true; }
             if (wp == 'M') { ReadMatchup(); if (result) *result = 0; return true; }
+            if (wp == 'E') { ReadPitcherStamina(); if (result) *result = 0; return true; }
             if (wp == 'P') { ReadPitchInfo(); if (result) *result = 0; return true; }
             if (wp == 'H') { ReadPhaseControlsHelp(); if (result) *result = 0; return true; }
         }
@@ -643,7 +688,8 @@ void ControlsPad(int port, input::Pad& pad) {
             else if (ms >= 5200 && s_step == 3) { s_step = 4; ReadBases(); }
             else if (ms >= 6200 && s_step == 4) { s_step = 5; ReadMatchup(); }
             else if (ms >= 7200 && s_step == 5) { s_step = 6; ReadPitchInfo(); }
-            else if (ms >= 8200 && s_step == 6) { s_step = 7; ReadPhaseControlsHelp(); }
+            else if (ms >= 7800 && s_step == 6) { s_step = 7; ReadPitcherStamina(); }
+            else if (ms >= 8400 && s_step == 7) { s_step = 8; ReadPhaseControlsHelp(); }
 
             // Skip any pre-game intro cutscenes if still loading
             if (ms >= 1000 && ms < 4000 && gs.menu_open) {
@@ -763,14 +809,25 @@ void ControlsPad(int port, input::Pad& pad) {
             static int64_t s_swing_delay = 180;
             if (bell_ms > 0) {
                 int64_t age = SteadyNowMs() - bell_ms;
+                int cur_swing = (s_last_swung_bell == bell_ms) ? (s_swing_num - 1) : s_swing_num;
                 int64_t delay = (s_last_swung_bell == bell_ms) ? s_swing_delay : ((s_swing_num % 2 == 0) ? 180 : 280);
+                // Test both held-stick aim (Strike #1: UP-RIGHT through swing) and
+                // release-on-tap aim (Strike #2: DOWN-LEFT up to A tap, then released to 0,0).
+                if (cur_swing == 0 && age >= 0 && age < 600) {
+                    pad.lx = 28000;
+                    pad.ly = 28000;
+                } else if (cur_swing == 1 && age >= 0 && age < delay + 50) {
+                    pad.lx = -28000;
+                    pad.ly = -28000;
+                }
                 if (age >= delay && age < delay + 50) {
                     pulseA(kAnalogA);
                     if (s_last_swung_bell != bell_ms) {
                         s_last_swung_bell = bell_ms;
                         s_swing_delay = delay;
                         s_swing_num++;
-                        LOGR("selftest10: SWING #%d short-tap (delay=%lldms) on bell!", s_swing_num, (long long)delay);
+                        LOGR("selftest10: SWING #%d short-tap (delay=%lldms stick=%d,%d) on bell!",
+                             s_swing_num, (long long)delay, int(pad.lx), int(pad.ly));
                     }
                 }
             }
@@ -1865,6 +1922,13 @@ void ControlsPad(int port, input::Pad& pad) {
             if (pad.analog[i] >= 128 && g_prev_analog[i] < 128) {
                 g_batting_btn_events.fetch_or(1u << i, std::memory_order_acq_rel);
                 if (i == kAnalogA) {
+                    float slx = std::clamp(pad.lx / 32767.0f, -1.0f, 1.0f);
+                    float sly = std::clamp(pad.ly / 32767.0f, -1.0f, 1.0f);
+                    if (std::hypot(slx, sly) >= 0.22f) {
+                        g_batting_swing_lx.store(slx, std::memory_order_relaxed);
+                        g_batting_swing_ly.store(sly, std::memory_order_relaxed);
+                        g_batting_swing_stick_valid.store(true, std::memory_order_release);
+                    }
                     LatchAnalogButton(kAnalogA, 16, 650);
                 }
             }

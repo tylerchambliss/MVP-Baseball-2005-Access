@@ -40,7 +40,7 @@ MVP.2005.Access.Setup.exe --verify-iso "path\to\MVP Baseball 2005 (USA).iso"
 - **Shift+F10**: Play a full sequential demonstration of all stereo audio cues.
 - **Shift+F11**: Toggle Accessibility Hints Mode (spoken gameplay guidance).
 - **F12**: Context-sensitive help (includes active screen button legend).
-- **S / C / B / M / P / H** (when a controller is connected during gameplay): Score & inning, count & outs, bases, batter/pitcher matchup, pitch info, and phase controls help.
+- **S / C / B / M / E / P / H** (when a controller is connected during gameplay): Score & inning, count & outs, bases, batter/pitcher matchup, pitcher stamina, pitch info (with stamina), and phase controls help.
 - **Ctrl+Shift+F12**: Save a PNG screenshot.
 - **Ctrl+Shift+F3**: Developer thread dump.
 - **Esc**: Safe quit confirmation prompt.
@@ -51,7 +51,8 @@ Hold **View (Back)** for half a second until you hear a rising chime and "Access
 - **A**: Read current screen or live game summary.
 - **Y**: Context-sensitive help.
 - **D-pad Left / Right**: Step through speech history.
-- **LB**: Read batter and pitcher matchup.
+- **D-pad Up / Down**: Read pitcher stamina / read pitch info (with stamina).
+- **LB**: Read batter and pitcher matchup (with stamina).
 - **RB**: Read score and inning.
 - **RT / LT**: Repeat / browse notifications.
 - **Menu (Start)**: Open the spoken Accessibility Settings menu (Up/Down choose, A toggles, B closes).
@@ -63,7 +64,7 @@ Hold **View (Back)** for half a second until you hear a rising chime and "Access
 - **Smooth Strike-Zone Pitch Aiming:** Anti-twitch smoothed aiming maps `0–95%` stick deflection to the strike zone and `95–100%` to the outside ball rim, with stereo pan/pitch cues and spoken zone hints.
 - **3-Beat Pitch Meter Return:** Rising power tone, peak bell, 3-beat accuracy return with zero-drop tap capture, sweet-spot chime, and spoken lock/timing feedback (`Perfect!`, `Green!`, `Early.`, `Late.`).
 - **Physics-Locked 3-Beat Batting:** Even `1 – 2 – bell` metronome locked to real ball flight time, optional slow-motion pitching and batting (`access_slow_pitch = true`), zero-drop quick-tap button latching (prevents accidental slow-mo check-swing aborts), and post-pitch timing feedback (`Early swing.` / `Late swing.`).
-- **Fielding Radar & Accessibility Hints Mode (`Shift+F11`):** Stereo 3D ball-in-play radar pings, fielded chime, automatic play-by-play callouts, and spoken throw/baserunning hints.
+- **Fielding Radar & Accessibility Hints Mode (`Shift+F11`):** Stereo 3D ball-in-play radar pings, fielded chime, automatic play-by-play callouts, low-stamina pitcher fatigue alerts (`50%`, `35%`, `25%`, `15%`), and spoken throw/baserunning hints.
 - **Settings (`mvp05-settings.toml`):** Configure `access_enabled`, `access_hints_mode`, `access_pitch_cues`, `access_batting_cues`, `access_slow_pitch`, `access_fielding_cues`, `access_auto_announce`, `access_cue_volume`, and `access_log`.
 
 See `guides/Accessibility_Guide.html`, `guides/Accessibility_Guide.txt`, and `guides/Controls_Reference.txt` for full details.

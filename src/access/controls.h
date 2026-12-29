@@ -49,6 +49,7 @@ struct GameSnapshot {
     std::string batter_name;
     std::string pitcher_name;
     std::string pitcher_stamina;
+    int pitcher_stamina_pct = -1;
     std::string pitch_selected;
     std::string pitch_repertoire;
     std::string last_pitch_result;
@@ -76,6 +77,7 @@ void ReadCountAndOuts();        // C
 void ReadBases();               // B
 void ReadMatchup();             // M
 void ReadPitchInfo();           // P
+void ReadPitcherStamina();      // E
 void ReadPhaseControlsHelp();   // H
 
 // Returns true when Accessibility Mode is currently capturing controller 1.
@@ -96,5 +98,9 @@ void LatchAnalogButton(int analog_idx, int hold_frames, int max_ms = 650);
 void AdvanceAnalogLatchFrames();
 void ClearAnalogButtonLatches();
 uint32_t ConsumeBattingButtonEvents();
+
+// Snapshots Player 1 left stick at A-press during batting pitch flight.
+void GetBattingSwingStick(float& lx, float& ly, bool& valid);
+void ResetBattingSwingStick();
 
 }  // namespace access
