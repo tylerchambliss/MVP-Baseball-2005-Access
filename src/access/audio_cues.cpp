@@ -394,6 +394,21 @@ void PlayBattingBeat(float pan_x, float height_y, int beat, bool is_strike) {
     }
 }
 
+void PlayBattingAimCue(float norm_x, float norm_y, bool locked_on) {
+    if (!g_batting_cues) return;
+    float pan = std::clamp(norm_x, -1.0f, 1.0f);
+    float y01 = std::clamp((norm_y + 1.0f) * 0.5f, 0.0f, 1.0f);
+    float freq = 320.0f + y01 * 440.0f;
+    if (locked_on) {
+        EnqueueSequence({
+            {freq, pan, 36.0f, 0.58f, 2, 0.0f},
+            {freq * 1.5f, pan, 55.0f, 0.64f, 2, 38.0f},
+        });
+    } else {
+        EnqueueSequence({{freq, pan, 36.0f, 0.40f, 0, 0.0f}});
+    }
+}
+
 void PlayBallInPlayCue(float pan, int trajectory) {
     if (!g_fielding_cues) return;
     float freq = (trajectory == 0) ? 260.0f : (trajectory == 1 ? 520.0f : 860.0f);

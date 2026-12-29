@@ -1924,7 +1924,7 @@ void ControlsPad(int port, input::Pad& pad) {
                 if (i == kAnalogA) {
                     float slx = std::clamp(pad.lx / 32767.0f, -1.0f, 1.0f);
                     float sly = std::clamp(pad.ly / 32767.0f, -1.0f, 1.0f);
-                    if (std::hypot(slx, sly) >= 0.22f) {
+                    if (std::hypot(slx, sly) >= 0.18f) {
                         g_batting_swing_lx.store(slx, std::memory_order_relaxed);
                         g_batting_swing_ly.store(sly, std::memory_order_relaxed);
                         g_batting_swing_stick_valid.store(true, std::memory_order_release);

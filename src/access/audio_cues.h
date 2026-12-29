@@ -28,6 +28,8 @@ void PlayPlateArrivalCue(bool is_strike);
 void PlayBattingTimingSequence(float pan_x, float height_y, int flight_ms, bool is_strike);
 // Individual physics-locked batting beats (1=release, 2=mid-flight tick, 3=SWING NOW bell).
 void PlayBattingBeat(float pan_x, float height_y, int beat, bool is_strike);
+// Batting Left-Stick aim feedback (stereo pan = left/right, pitch = high/low, locked_on = lined up with incoming strike)
+void PlayBattingAimCue(float norm_x, float norm_y, bool locked_on);
 
 // Fielding / ball-in-play directional ping (pan = L/C/R field, pitch = grounder/liner/fly)
 void PlayBallInPlayCue(float pan, int trajectory);  // 0=grounder, 1=liner, 2=flyball
