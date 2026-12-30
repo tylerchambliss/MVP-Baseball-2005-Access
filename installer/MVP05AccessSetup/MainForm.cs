@@ -246,12 +246,11 @@ namespace MVP05AccessSetup
 
         private void OnReleaseNotesClick(object sender, EventArgs e)
         {
-            string notes = "MVP Baseball 2005 Access v0.1.0\r\n\r\n" +
-                "- Initial blind accessibility port of USA Xbox MVP Baseball 2005.\r\n" +
-                "- Prism Speech Library integration (NVDA, JAWS, ZoomText, UIA, OneCore, SAPI5 fallback).\r\n" +
-                "- Stereo audio cues for strike-zone aiming, pitch meter, batting release/arrival, and fielding.\r\n" +
-                "- Controller Accessibility Mode (hold View 0.5s) and keyboard shortcuts matching NFL 2K5 Access.\r\n" +
-                "- Bring-your-own-ISO installer verifying Title ID 0x45410056 locally.\r\n";
+            string notes = "MVP Baseball 2005 Access v1.0.2\r\n\r\n" +
+                "- Self-contained local builder: works on fresh Windows 10/11 PCs with no Visual Studio, CMake, or LLVM needed.\r\n" +
+                "- Fixed xbe_recomp path resolution for custom install folders (including folders with spaces).\r\n" +
+                "- Copies d3dcompiler_ms.dll and required runtime/license notices alongside MVP05.exe.\r\n" +
+                "- Includes all v1.0.1 batting aim, lock-on chime, 9-zone strike callout, stamina TTS, and name fixes.\r\n";
             MessageBox.Show(this, notes, "Release Notes", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
@@ -307,7 +306,7 @@ namespace MVP05AccessSetup
                     int lastLogged = -1;
                     XisoExtractor.ExtractToAssets(info, assetsDir, (pct, msg) =>
                     {
-                        SetProgress(pct);
+                        SetProgress((pct * 45) / 100);
                         if (pct >= lastLogged + 20 || pct == 100)
                         {
                             lastLogged = pct;
@@ -317,9 +316,10 @@ namespace MVP05AccessSetup
 
                     AppendStatus("Copying accessibility runtime and guides...");
                     LocalBuilder.CopyRuntimePayload(_installerDir, dest, AppendStatus);
+                    SetProgress(46);
 
                     AppendStatus("Checking local build...");
-                    bool ok = LocalBuilder.BuildLocally(_installerDir, dest, AppendStatus);
+                    bool ok = LocalBuilder.BuildLocally(_installerDir, dest, AppendStatus, SetProgress);
                     if (!ok)
                         throw new InvalidOperationException("Local build failed. See status log above for details.");
 

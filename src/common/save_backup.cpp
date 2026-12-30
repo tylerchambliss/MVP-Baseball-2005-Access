@@ -37,7 +37,7 @@ std::string Contents(const fs::path& drive) {
         auto size = it->file_size(ec);
         auto time = it->last_write_time(ec).time_since_epoch().count();
         std::ostringstream line;
-        line << std::string(rel.begin(), rel.end()) << '\t' << size << '\t' << time;
+        line << std::string(rel.begin(), rel.end()) << '\t' << size << '\t' << static_cast<long long>(time);
         lines.push_back(line.str());
     }
     std::sort(lines.begin(), lines.end());
